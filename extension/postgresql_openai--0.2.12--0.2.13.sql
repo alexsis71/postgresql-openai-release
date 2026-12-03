@@ -22,6 +22,17 @@ ALTER TABLE ai.model_profile
 ALTER TABLE ai.model_profile
     ADD COLUMN IF NOT EXISTS response_language text CHECK (btrim(response_language) <> '');
 
+ALTER TABLE ai.model_profile ADD COLUMN IF NOT EXISTS requires_api_key boolean NOT NULL DEFAULT false;
+
+-- Omitted from extension/config_dump.sql: re-provision credentials and their ACLs after logical restore.
+CREATE TABLE IF NOT EXISTS ai.model_profile_secret (
+    profile text PRIMARY KEY REFERENCES ai.model_profile(profile) ON DELETE CASCADE,
+    endpoint text NOT NULL,
+    api_key text,
+    allowed_roles oid[] NOT NULL DEFAULT '{}'
+);
+REVOKE ALL ON ai.model_profile_secret FROM PUBLIC;
+
 CREATE TABLE IF NOT EXISTS ai.conversation (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     owner_name name NOT NULL DEFAULT CURRENT_USER,
@@ -1053,6 +1064,76 @@ BEGIN
 END;
 $function$;
 
+CREATE OR REPLACE FUNCTION ai.register_model_profile(p_base_url text, p_profile text, p_model_id text)
+RETURNS text
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = pg_catalog
+AS $function$
+DECLARE
+    v_base_url text := rtrim(btrim(p_base_url), '/');
+    v_name text := nullif(btrim(p_profile), '');
+    v_model text := nullif(btrim(p_model_id), '');
+BEGIN
+    IF v_base_url IS NULL OR v_base_url !~ '^https?://[^/?#@[:space:]]+(/[^?#[:space:]]*)?/v1$' THEN
+        RAISE EXCEPTION 'Provide an HTTP(S) base URL ending in /v1';
+    END IF;
+    IF v_name IS NULL OR v_model IS NULL THEN
+        RAISE EXCEPTION 'Provide a non-empty profile name and model ID';
+    END IF;
+
+    INSERT INTO ai.model_profile (profile, endpoint, model)
+    VALUES (v_name, v_base_url || '/chat/completions', v_model)
+    ON CONFLICT (profile) DO UPDATE SET endpoint = EXCLUDED.endpoint, model = EXCLUDED.model;
+    RETURN v_name;
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION ai.set_model_api_key(p_profile text, p_api_key text, p_roles regrole[] DEFAULT NULL)
+RETURNS void
+LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog
+AS $function$
+DECLARE v_endpoint text;
+BEGIN
+    IF p_api_key IS NOT NULL AND (length(p_api_key) NOT BETWEEN 8 AND 4096
+       OR p_api_key !~ '^[A-Za-z0-9._~+/-]+=*$') THEN
+        RAISE EXCEPTION 'Invalid bearer token format' USING ERRCODE = '22023';
+    END IF;
+    IF array_position(p_roles, NULL::regrole) IS NOT NULL THEN
+        RAISE EXCEPTION 'Profile roles cannot contain NULL' USING ERRCODE = '22023';
+    END IF;
+
+    UPDATE ai.model_profile SET requires_api_key = true WHERE profile = p_profile RETURNING endpoint INTO v_endpoint;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Unknown model profile';
+    END IF;
+    IF p_api_key IS NOT NULL AND
+       v_endpoint !~ '^https://([a-zA-Z0-9.-]+|\[[a-fA-F0-9:]+\])(:[0-9]+)?(/[a-zA-Z0-9._~/-]*)?/v1/chat/completions$' THEN
+        RAISE EXCEPTION 'API keys require a canonical HTTPS chat-completions endpoint';
+    END IF;
+
+    INSERT INTO ai.model_profile_secret AS s (profile, endpoint, api_key, allowed_roles)
+    VALUES (p_profile, v_endpoint, p_api_key, coalesce(p_roles::oid[], '{}'))
+    ON CONFLICT (profile) DO UPDATE SET endpoint = EXCLUDED.endpoint, api_key = EXCLUDED.api_key,
+        allowed_roles = coalesce(p_roles::oid[], s.allowed_roles);
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION ai.set_model_profile_roles(p_profile text, p_roles regrole[])
+RETURNS void
+LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog
+AS $function$
+BEGIN
+    IF p_roles IS NULL OR array_position(p_roles, NULL::regrole) IS NOT NULL THEN
+        RAISE EXCEPTION 'Provide an array of profile roles' USING ERRCODE = '22023';
+    END IF;
+    UPDATE ai.model_profile_secret SET allowed_roles = p_roles::oid[] WHERE profile = p_profile;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'API key authentication is not configured for this profile';
+    END IF;
+END;
+$function$;
+
 CREATE OR REPLACE FUNCTION ai._request_parameters(p_profile ai.model_profile)
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -1084,6 +1165,80 @@ BEGIN
 END;
 $function$;
 
+-- Only this routine reads API keys. Existing invoker APIs call it with the original session role.
+CREATE OR REPLACE FUNCTION ai._post_with_profile_key(p_profile ai.model_profile, p_request jsonb)
+RETURNS TABLE(status integer, content text)
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+SET log_min_messages = warning
+SET client_min_messages = warning
+SET http.curlopt_ssl_verifyhost = '2'
+SET http.curlopt_ssl_verifypeer = '1'
+SET http.curlopt_proxy = ''
+SET http.curlopt_pre_proxy = ''
+SET http.curlopt_connecttimeout_ms = '3000'
+SET http.curlopt_timeout_ms = '90000'
+AS $function$
+DECLARE
+    v_caller name := coalesce(nullif(current_setting('role'), 'none'), session_user::text)::name;
+    v_binding ai.model_profile_secret%ROWTYPE;
+    v_profile ai.model_profile%ROWTYPE;
+    v_response @extschema:http@.http_response;
+    v_payload jsonb;
+BEGIN
+    SELECT * INTO v_profile FROM ai.model_profile WHERE profile = p_profile.profile;
+    IF v_profile.requires_api_key IS NOT TRUE AND p_profile.requires_api_key IS NOT TRUE THEN
+        RETURN;
+    END IF;
+
+    SELECT * INTO v_binding FROM ai.model_profile_secret WHERE profile = v_profile.profile;
+    IF NOT has_function_privilege(v_caller, 'ai._complete_logged(ai.model_profile,jsonb,text)', 'EXECUTE')
+       OR (v_caller <> current_user AND NOT EXISTS (
+            SELECT FROM pg_roles r WHERE r.oid = ANY(v_binding.allowed_roles)
+              AND pg_has_role(v_caller, r.oid, 'USAGE'))) THEN
+        RAISE EXCEPTION 'Access denied to authenticated model profile' USING ERRCODE = '42501';
+    END IF;
+    IF v_binding.api_key IS NULL THEN
+        RAISE EXCEPTION 'API key is not configured for this profile';
+    END IF;
+    IF v_profile.endpoint IS DISTINCT FROM v_binding.endpoint
+       OR p_profile.endpoint IS DISTINCT FROM v_binding.endpoint
+       OR p_request->>'model' IS DISTINCT FROM v_profile.model THEN
+        RAISE EXCEPTION 'Authenticated request does not match the configured endpoint and model';
+    END IF;
+    IF jsonb_typeof(p_request->'messages') IS DISTINCT FROM 'array'
+       OR octet_length((p_request->'messages')::text) > v_profile.max_context_length THEN
+        RAISE EXCEPTION 'Invalid or oversized authenticated model messages';
+    END IF;
+
+    -- Initialize pgsql-http GUCs before applying trusted transport settings.
+    PERFORM @extschema:http@.http_list_curlopt();
+    IF coalesce(nullif(current_setting('http.curlopt_tlsauth_type', true), ''),
+                nullif(current_setting('http.curlopt_tlsauth_username', true), ''),
+                nullif(current_setting('http.curlopt_tlsauth_password', true), '')) IS NOT NULL THEN
+        RAISE EXCEPTION 'Custom TLS authentication is unavailable for API-key profiles';
+    END IF;
+    PERFORM set_config('http.curlopt_ssl_verifyhost', '2', true);
+    PERFORM set_config('http.curlopt_ssl_verifypeer', '1', true);
+    PERFORM set_config('http.curlopt_connecttimeout_ms', '3000', true);
+    PERFORM set_config('http.curlopt_timeout_ms', v_profile.timeout_ms::text, true);
+    BEGIN
+        SELECT * INTO v_response FROM @extschema:http@.http(ROW('POST', v_binding.endpoint,
+            ARRAY[@extschema:http@.http_header('Authorization', 'Bearer ' || v_binding.api_key)],
+            'application/json', p_request::text)::@extschema:http@.http_request);
+        IF v_response.status BETWEEN 200 AND 299 THEN
+            v_payload := v_response.content::jsonb;
+        END IF;
+    EXCEPTION WHEN OTHERS THEN
+        RAISE EXCEPTION 'Authenticated model request failed' USING ERRCODE = '08006';
+    END;
+    IF strpos(v_payload::text, v_binding.api_key) > 0 THEN
+        RAISE EXCEPTION 'Authenticated model response contained credential material';
+    END IF;
+    RETURN QUERY SELECT v_response.status, v_payload::text;
+END;
+$function$;
+
 CREATE OR REPLACE FUNCTION ai._complete_logged(p_profile ai.model_profile, p_messages jsonb, p_entry text)
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -1094,7 +1249,8 @@ AS $function$
 DECLARE
     v_started timestamptz := clock_timestamp();
     v_request jsonb;
-    v_response @extschema:http@.http_response;
+    v_status integer;
+    v_content text;
     v_payload jsonb;
     v_message_bytes integer := octet_length(p_messages::text);
 BEGIN
@@ -1109,13 +1265,16 @@ BEGIN
     PERFORM @extschema:http@.http_list_curlopt();
     PERFORM set_config('http.curlopt_connecttimeout_ms', '3000', true);
     PERFORM set_config('http.curlopt_timeout_ms', p_profile.timeout_ms::text, true);
-    SELECT * INTO v_response
-    FROM @extschema:http@.http_post(p_profile.endpoint, v_request::text, 'application/json');
-    IF v_response.status NOT BETWEEN 200 AND 299 THEN
-        RAISE EXCEPTION 'LLM endpoint returned HTTP % for profile %', v_response.status, p_profile.profile;
+    SELECT status, content INTO v_status, v_content FROM ai._post_with_profile_key(p_profile, v_request);
+    IF NOT FOUND THEN
+        SELECT status, content INTO v_status, v_content
+        FROM @extschema:http@.http_post(p_profile.endpoint, v_request::text, 'application/json');
+    END IF;
+    IF v_status NOT BETWEEN 200 AND 299 THEN
+        RAISE EXCEPTION 'LLM endpoint returned HTTP % for profile %', v_status, p_profile.profile;
     END IF;
 
-    v_payload := v_response.content::jsonb;
+    v_payload := v_content::jsonb;
     IF v_payload #>> '{choices,0,finish_reason}' IS DISTINCT FROM 'stop'
        OR nullif(btrim(v_payload #>> '{choices,0,message,content}'), '') IS NULL THEN
         RAISE EXCEPTION 'Model did not return a complete response (finish_reason: %)',
@@ -2099,7 +2258,7 @@ DECLARE
     v_request_parameters jsonb;
     v_model_revision text;
     v_system_fingerprint text;
-    v_generator_source_sha CONSTANT text := '81c5a4118fe2a40c97d2301e40fb8943f22cbd0f'::text;
+    v_generator_source_sha CONSTANT text := 'c31f647c0e58d53e4a3ad34e53ef32e87ee00cff'::text;
     v_snapshot_keys text[];
     v_missing_metadata text[];
     v_first_line text;
@@ -3914,6 +4073,9 @@ $function$;
 REVOKE ALL ON FUNCTION ai._get_model_profile(text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION ai._skill_context(text[]) FROM PUBLIC;
 REVOKE ALL ON FUNCTION ai.register_model_profile(text, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION ai.register_model_profile(text, text, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION ai.set_model_api_key(text, text, regrole[]) FROM PUBLIC;
+REVOKE ALL ON FUNCTION ai.set_model_profile_roles(text, regrole[]) FROM PUBLIC;
 REVOKE ALL ON FUNCTION ai._complete(ai.model_profile, jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION ai._complete_logged(ai.model_profile, jsonb, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION ai.init_catalog(text, jsonb, integer, text) FROM PUBLIC;

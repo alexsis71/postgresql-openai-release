@@ -1,5 +1,6 @@
 \set ON_ERROR_STOP on
 
-INSERT INTO ai.model_profile (profile,endpoint,model,knowledge_text,request_options)
-VALUES ('knowledge_demo', :'model_endpoint', :'model_id', true,
-        '{"temperature":0,"chat_template_kwargs":{"enable_thinking":false}}');
+BEGIN;
+SELECT ai.register_model_profile(:'model_base_url', 'knowledge_demo', :'model_id');
+UPDATE ai.model_profile SET knowledge_text = true WHERE profile = 'knowledge_demo';
+COMMIT;

@@ -22,6 +22,22 @@ BEGIN
 END
 $check$;
 
+SELECT ai.register_model_profile('https://models.example.invalid/v1/', 'release-check', 'first-model');
+UPDATE ai.model_profile SET max_tokens = 3072, knowledge_text = true WHERE profile = 'release-check';
+SELECT ai.register_model_profile('https://other.example.invalid/v1', 'release-check', 'second-model');
+
+DO $check$
+BEGIN
+    IF NOT EXISTS (SELECT FROM ai.model_profile WHERE profile = 'release-check'
+                   AND endpoint = 'https://other.example.invalid/v1/chat/completions'
+                   AND model = 'second-model' AND max_tokens = 3072 AND knowledge_text)
+       OR has_function_privilege('knowledge_author','ai.register_model_profile(text,text,text)','EXECUTE')
+       OR to_regprocedure('ai.register_model_profile(text,text)') IS NULL THEN
+        RAISE EXCEPTION 'Profile registration, compatibility, or permissions check failed';
+    END IF;
+END
+$check$;
+
 SET LOCAL ROLE knowledge_author;
 SELECT ai.import_artifact_text('demo-check','release-check.md',
     convert_to('Складской приход склада учитывает поступления материала в килограммах.','UTF8'),
