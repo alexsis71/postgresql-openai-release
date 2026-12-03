@@ -1,0 +1,42 @@
+\set ON_ERROR_STOP on
+BEGIN;
+
+DO $check$
+DECLARE
+    p ai.model_profile;
+BEGIN
+    p.request_options := '{"chat_template_kwargs":{"enable_thinking":true}}';
+    IF ai._request_parameters(p) #>> '{chat_template_kwargs,enable_thinking}' IS DISTINCT FROM 'true' THEN
+        RAISE EXCEPTION 'Profile thinking option was not preserved';
+    END IF;
+    PERFORM set_config('ai.enable_thinking','off',true);
+    IF ai._request_parameters(p) #>> '{chat_template_kwargs,enable_thinking}' IS DISTINCT FROM 'false' THEN
+        RAISE EXCEPTION 'Session thinking option did not override the profile';
+    END IF;
+    PERFORM set_config('ai.enable_thinking','',true);
+    p.request_options := '{"chat_template_kwargs":{"reasoning_effort":"no_think"}}';
+    IF ai._request_parameters(p) #> '{chat_template_kwargs}' IS DISTINCT FROM
+        '{"reasoning_effort":"no_think","enable_thinking":false}'::jsonb THEN
+        RAISE EXCEPTION 'The existing Hy4 Flash options changed';
+    END IF;
+END
+$check$;
+
+SET LOCAL ROLE knowledge_author;
+SELECT ai.import_artifact_text('demo-check','release-check.md',
+    convert_to('Складской приход склада учитывает поступления материала в килограммах.','UTF8'),
+    'material', '', false, true);
+
+DO $check$
+BEGIN
+    IF (SELECT count(*) FROM ai.catalog_snapshot) <> 2
+       OR (SELECT sum(quantity) FROM material.operation
+           WHERE warehouse_id=1 AND operation_type='receipt' AND status='posted'
+             AND operation_date >= DATE '2026-03-01' AND operation_date < DATE '2026-04-01') IS DISTINCT FROM 22::numeric
+       OR NOT EXISTS (SELECT FROM ai.search_knowledge('поступления материала','user','material',5)) THEN
+        RAISE EXCEPTION 'Demo catalog, seed data, or User RAG check failed';
+    END IF;
+END
+$check$;
+
+ROLLBACK;
