@@ -54,6 +54,8 @@ The package includes direct postgresql_openai upgrade scripts from 0.2.13, 0.2.1
 
 ## More information
 
+- [Developer guide](docs/developer_guide.md)
+- [Case study: warehouse receipts](docs/developer_guide_case_study.md)
 - [Structured Query](docs/structured_query.md)
 - [Security model](docs/security_model.md)
 - To try the demo in a separate database, run [install_demo.sql](examples/release/install_demo.sql) and [check_demo.sql](examples/release/check_demo.sql). Use [configure_demo_model.sql](examples/release/configure_demo_model.sql) to configure the model endpoint.

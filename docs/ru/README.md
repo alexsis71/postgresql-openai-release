@@ -55,6 +55,8 @@ ALTER EXTENSION postgresql_openai UPDATE TO '0.4.5';
 
 ## Дальше
 
+- [Руководство разработчика](developer_guide.md)
+- [Практический кейс по складским поступлениям](developer_guide_case_study.md)
 - [Structured Query](structured_query.md)
 - [Модель безопасности](security_model.md)
 - Демо на отдельной БД: запустите examples/release/install_demo.sql, затем examples/release/check_demo.sql. Подключение модели настраивает examples/release/configure_demo_model.sql.
