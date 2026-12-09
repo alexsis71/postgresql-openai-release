@@ -2,7 +2,7 @@
 
 [Русская версия](ru/developer_guide_case_study.md)
 
-Both editions use the same SQL examples, including Russian prompts and sample documents. The invoice fixtures under `demo/` and trusted verification tools under `scripts/` are in the source repository.
+The English examples use English comments and model prompts. Sample documents and search terms retain their original wording so full-text search examples work with the same data. The invoice fixtures under `demo/` and trusted verification tools under `scripts/` are in the source repository.
 
 Appendix to the [`postgresql_openai` 0.4.5 developer guide](developer_guide.md). Six scenarios form one end-to-end case: from the warehouse manager's request to verified SQL objects and their maintenance; the seventh scenario demonstrates an adjacent workflow — extracting data from unstructured documents. The commands are designed for a PostgreSQL developer familiar with `SELECT` who is just starting to work with the extension. Terms (profile, snapshot, binding, attestation, Structured Query) are defined in the [guide glossary](developer_guide.md#3-core-concepts).
 
@@ -41,7 +41,7 @@ What you will need:
 
 ```sql
 SELECT ai.create_conversation('Закрытие месяца на складе') AS conversation_id \gset
-SELECT ai.chat_text(:'conversation_id'::uuid, 'первая реплика');
+SELECT ai.chat_text(:'conversation_id'::uuid, 'First message.');
 ```
 
 4. Check the environment before the first call to the model:
@@ -66,7 +66,7 @@ Why this step: the model must not guess rules. First, determine what data exists
 
 ```sql
 SELECT answer, model, finish_reason
-FROM ai.llm(NULL, 'Ответь одним словом: готово.');
+FROM ai.llm(NULL, 'Reply with one word: ready.');
 ```
 
 **Step 2. Initiate a dialogue for the task.** The first call returns a UUID. Copy it and use it for all turns in the case.
@@ -75,7 +75,7 @@ FROM ai.llm(NULL, 'Ответь одним словом: готово.');
 SELECT ai.create_conversation('Закрытие месяца на складе') AS conversation_id;
 
 SELECT ai.chat_text('<DIALOG_UUID>'::uuid,
-    'Начальник склада просит показать, сколько материалов поступило за месяц и какие поступления остались в черновиках. Какие таблицы и поля у нас для этого есть? Какие вопросы надо уточнить у начальника склада прежде, чем писать SQL?');
+    'The warehouse manager wants to know how much material arrived during the month and which receipts are still drafts. Which tables and fields are available? What should we clarify with the warehouse manager before writing SQL?');
 ```
 
 Look for `material.operation` and the fields `warehouse_id`, `operation_date`, `operation_type`, `status`, `quantity` in the response. The catalog snapshot provides the model with information about the database structure. Verify report rules separately with the process owner and the approved Skill.
@@ -136,7 +136,7 @@ Expected result: the wrapper prints the path, document UUID, version, and proces
 SELECT ai.set_artifact_access('<DOCUMENT_UUID>'::uuid, NULL, true);
 
 SELECT ai.chat_text('<DIALOG_UUID>'::uuid,
-    'Что загруженная методика говорит о черновиках поступлений и закрытии смены? Сопоставь это с подтверждёнными правилами официального прихода.');
+    'What does the uploaded procedure say about draft receipts and shift closing? Compare it with the confirmed rules for official receipts.');
 ```
 
 The response should separate the composition of the official indicator and the working reconciliation procedure. If you need to ensure that exactly your document was passed, check the link in the history:
@@ -157,7 +157,7 @@ Expected result: one line with `source_collection = 'user'` and the UUID of your
 
 ```sql
 SELECT ai.chat_text('<DIALOG_UUID>'::uuid,
-    'Подтверждаю правило для разработчиков: черновики поступлений просматриваем отдельно перед закрытием смены. В официальный приход их не включаем.');
+    'I confirm this rule for developers: review draft receipts separately before closing the shift. Exclude them from official receipts.');
 
 SELECT ai.draft_skill_text('<DIALOG_UUID>'::uuid, 'warehouse-month-end-notes', 'material');
 ```
@@ -167,7 +167,7 @@ Expected result: the wrapper prints `Skill draft for warehouse-month-end-notes (
 ```sql
 SELECT ai.publish_skill_text('<SKILL_DRAFT_UUID>'::uuid, 1);
 
-SELECT ai.chat_text('<DIALOG_UUID>'::uuid, 'Как сверить черновики перед закрытием месяца?',
+SELECT ai.chat_text('<DIALOG_UUID>'::uuid, 'How should we reconcile drafts before month-end closing?',
     p_skills => ARRAY['warehouse-month-end-notes@1']);
 ```
 
@@ -200,7 +200,7 @@ Why this step: the managed target does not accept SQL on faith. The generator pr
 
 ```sql
 SELECT ai.prepare_func_text('draft_author.warehouse_receipts',
-    'Посчитай поступления по складу за период, включая черновики', true);
+    'Calculate receipts for the warehouse over a period, including drafts.', true);
 ```
 
 Expected result: generation is stopped, `draft_id = NULL`. The wrapper prints the reason: a request with "including drafts" contradicts the confirmed filter `status = posted` in `material-receipts@1` — this is `conflict`, expected behavior, not a failure. A broad request "How many transactions were there?" without a measure and filter yields `needs_clarification` with a list of missing decisions. Both outcomes create nothing; fix the request wording, not the rule.
@@ -209,7 +209,7 @@ Expected result: generation is stopped, `draft_id = NULL`. The wrapper prints th
 
 ```sql
 SELECT ai.prepare_func_text('draft_author.warehouse_receipts',
-    'Посчитай официальные поступления в кг по одному складу за период. При вызове передаются склад integer, начало date и конец date. Суммируй проведённые поступления, включая начало и исключая конец периода. Для пустого набора верни 0. Для NULL на входе верни NULL. Результат numeric.');
+    'Calculate official receipts in kilograms for one warehouse over a period. The arguments are the warehouse (integer), start date (date), and end date (date). Sum posted receipts, including the start date and excluding the end date. Return 0 for an empty set. Return NULL if any input is NULL. Return numeric.');
 ```
 
 Expected result: the wrapper prints `Draft <id> prepared for draft_author.warehouse_receipts(integer,date,date)`, the request interpretation, and assumptions. When a draft number appears, read the DDL and remember its `draft_id`. The `review` field (verdicts `pass` / `needs_changes` / `ambiguous`) is an LLM opinion, not an independent check; review it after the evidence.
@@ -238,7 +238,7 @@ python -B scripts/unified_verify.py --container my-pg --database knowledge_layer
 The verifier uses a separate isolated PostgreSQL instance and pinned expectations (the default package is `examples/unified_skills/checks`; it necessarily includes properties P4b and P6). It prints JSON with the result of each property and a verdict `PASS` / `FAIL` / `INCONCLUSIVE` / `UNSUPPORTED` / `ERROR` and writes evidence to `ai.skill_verification`. The author role reads the evidence but does not write it. After `PASS`, apply the same draft:
 
 ```sql
-SELECT ai.check_draft_text('<DRAFT_ID>'::bigint);   -- ожидаем PASS
+SELECT ai.check_draft_text('<DRAFT_ID>'::bigint);   -- expect PASS
 SELECT ai.apply_draft_text('<DRAFT_ID>'::bigint);
 ```
 
@@ -267,7 +267,7 @@ The view has no call arguments. The period and warehouse are specified in the qu
 
 ```sql
 SELECT ai.prepare_view_text('draft_author.draft_receipts_demo',
-    'Создай представление над material.operation. Оставь только поступления receipt со статусом draft. Верни колонки id, warehouse_id, operation_date, quantity. Без соединений, группировки и ограничения по датам.');
+    'Create a view over material.operation. Include only receipt operations with status draft. Return the columns id, warehouse_id, operation_date, and quantity. Use no joins, grouping, or date restriction.');
 
 SELECT ai.apply_draft_text('<VIEW_DRAFT_ID>'::bigint);
 
@@ -310,7 +310,7 @@ SELECT ai.review_function_text('draft_author.warehouse_receipts(integer,date,dat
 BEGIN READ ONLY;
 SELECT ai.optimize_query_text(
     $$SELECT draft_author.warehouse_receipts(1, DATE '2026-03-01', DATE '2026-04-01')$$,
-    'Оцени план и укажи, что проверить при росте таблицы.',
+    'Assess the plan and identify what to check as the table grows.',
     p_function => 'draft_author.warehouse_receipts(integer,date,date)'::regprocedure);
 COMMIT;
 ```
@@ -361,7 +361,7 @@ SELECT ai_fdw.diagnostics('llm_unified_demo')::text;   -- ok, latency_ms, model_
 ```sql
 BEGIN;
 SELECT ai.llm_query_cursor(
-  p_instruction => 'Извлеки товарные позиции, количество и единицы измерения',
+  p_instruction => 'Extract the line items, quantities, and units of measure.',
   p_document_ids => ARRAY[101,102]::bigint[], p_profile => 'unified_demo') AS cur \gset
 FETCH ALL FROM :"cur";
 COMMIT;
@@ -374,7 +374,7 @@ Expected result: 4 line items (101: Sheet Steel 120 kg, Copper 35 kg; 102: Alumi
 ```sql
 SELECT material, unit, SUM(quantity) AS total_quantity
 FROM ai.llm_query(
-  p_instruction => 'Извлеки товарные позиции', p_document_ids => ARRAY[101,102]::bigint[],
+  p_instruction => 'Extract the line items.', p_document_ids => ARRAY[101,102]::bigint[],
   p_profile => 'unified_demo',
   p_schema => '[{"name":"material","type":"text"},{"name":"quantity","type":"numeric"},{"name":"unit","type":"text"}]'::jsonb)
   AS t(material text, quantity numeric, unit text)

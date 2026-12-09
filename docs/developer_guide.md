@@ -2,7 +2,7 @@
 
 [Русская версия](ru/developer_guide.md)
 
-Both editions use the same SQL examples, including Russian prompts and sample documents. The invoice fixtures under `demo/` and trusted verification tools under `scripts/` are in the source repository.
+The English examples use English comments and model prompts. Sample documents and search terms retain their original wording so full-text search examples work with the same data. The invoice fixtures under `demo/` and trusted verification tools under `scripts/` are in the source repository.
 
 Developer guide: how to install the extension, connect a model, upload documents, publish a Skill, safely create SQL objects, and extract structured data from documents. All signatures are verified against `sql/install_*.sql` version 0.4.5. Starting from 0.3.x, all calls to external model APIs go through a unified transport `ai_fdw` 0.2.0 (FOREIGN SERVER + USER MAPPING); direct HTTP calls from `postgresql_openai` have been removed. HTTP egress is performed via a controlled libcurl path in `ai_fdw.so` (redirects are rejected), therefore **`ai_fdw.so` is mandatory for the transport**.
 
@@ -84,8 +84,8 @@ The minimal path from a clean database to the first model response. Steps 1–4 
 **Step 1. Install extensions.** The server requires `pgsql-http` for the same PostgreSQL version. Copy `ai_fdw.control`, `postgresql_openai.control`, and versioned SQL from the build packages to `$(pg_config --sharedir)/extension`, then in the target database (order matters: transport first):
 
 ```sql
-CREATE EXTENSION ai_fdw CASCADE;        -- тянет http (pgsql-http)
-CREATE EXTENSION postgresql_openai;     -- требует ai_fdw
+CREATE EXTENSION ai_fdw CASCADE;        -- installs http (pgsql-http)
+CREATE EXTENSION postgresql_openai;     -- requires ai_fdw
 SELECT extname, extversion FROM pg_extension
 WHERE extname IN ('ai_fdw', 'postgresql_openai') ORDER BY extname;
 ```
@@ -122,7 +122,7 @@ Expected result: five rows (`http_available`, `http_installed`, `model_profiles`
 
 ```sql
 SET ai.model_profile = 'knowledge_demo';
-SELECT answer, model, finish_reason FROM ai.llm(NULL, 'Ответь одним словом: готово.');
+SELECT answer, model, finish_reason FROM ai.llm(NULL, 'Reply with one word: ready.');
 ```
 
 Expected result: one row with the model response, model name, and `finish_reason = 'stop'`. If the response is truncated (`finish_reason = 'length'`) — see section 8.
@@ -388,7 +388,7 @@ ai.rename_conversation(p_conversation_id uuid, p_title text) RETURNS void
 ai.delete_conversation(p_conversation_id uuid) RETURNS void
 ai.compact_conversation(p_conversation_id uuid, p_keep integer DEFAULT 6) RETURNS jsonb
 public.llm(p_system text, p_user text, p_profile text DEFAULT NULL,
-           p_history jsonb DEFAULT '[]', p_skills text[] DEFAULT '{}')  -- проброс в ai.llm
+           p_history jsonb DEFAULT '[]', p_skills text[] DEFAULT '{}')  -- passed through to ai.llm
 ```
 `p_skills` accepts references of the form `name@version`. Without an explicit list, the dialogue may select Skills based on available schemas and found materials. `ai.llm_with_context` returns `knowledge_sources`, and `ai.chat` saves references in `ai.message.knowledge_sources`. `compact_conversation` compresses early turns into a brief summary, retaining the last `p_keep` turns (minimum 1); it returns `compacted_through`, `kept_turns`, `changed`. When compressing the dialogue and extracting a Skill draft, responses based on user materials are skipped.
 
@@ -457,18 +457,18 @@ ai.llm_query(p_instruction text, p_document_ids bigint[], p_profile text,
 `llm_query_cursor` — a dynamic schema determined by the instruction and the model. Validation and typing of all rows complete before the cursor is opened; there are no repeated LLM calls during `FETCH`. The cursor lives within a single transaction: use explicit `BEGIN`/`COMMIT`; with autocommit and connection pools, the cursor closes along with the transaction. `llm_query` — a typed result: the required schema (`schema jsonb`) is passed to the model **before generation**, the caller specifies a consistent column definition list (`AS t(...)`); an incompatible schema is rejected. Both functions `VOLATILE` / `PARALLEL UNSAFE` (access to an external API). The profile must be attached to a FOREIGN SERVER (`server_name`); documents are read with RLS applied.
 
 ```sql
--- Динамический курсор (схема определяется поручением)
+-- Dynamic cursor (the instruction determines the schema)
 BEGIN;
 SELECT ai.llm_query_cursor(
-  p_instruction  => 'Извлеки товарные позиции, количество и единицы измерения',
+  p_instruction  => 'Extract the line items, quantities, and units of measure.',
   p_document_ids => ARRAY[101,102]::bigint[], p_profile => 'unified_demo') AS cursor_name \gset
 FETCH ALL FROM :"cursor_name";
 COMMIT;
 
--- Типизированный результат: схема задаётся вызывающей стороной, агрегацию считает PostgreSQL
+-- Typed result (the caller supplies the schema and PostgreSQL computes the aggregate)
 SELECT material, unit, SUM(quantity) AS total_quantity
 FROM ai.llm_query(
-  p_instruction  => 'Извлеки товарные позиции',
+  p_instruction  => 'Extract the line items.',
   p_document_ids => ARRAY[101,102]::bigint[], p_profile => 'unified_demo',
   p_schema       => '[{"name":"material","type":"text"},{"name":"quantity","type":"numeric"},{"name":"unit","type":"text"}]'::jsonb)
   AS t(material text, quantity numeric, unit text)
@@ -483,7 +483,7 @@ CREATE FOREIGN TABLE ai.invoice_items (document_id bigint, material text, quanti
   OPTIONS (resource 'structured_query', source 'demo_invoices', profile 'unified_demo', skill 'invoice-items@1');
 SELECT material, unit, SUM(quantity) FROM ai.invoice_items GROUP BY material, unit;
 
--- Внешняя таблица /models (структурированные данные провайдера, без генерации)
+-- Foreign table for /models (structured provider data, no model generation)
 CREATE FOREIGN TABLE ai.available_models (id text, object text, created bigint, owned_by text)
   SERVER llm_unified_demo OPTIONS (resource 'models');
 SELECT id FROM ai.available_models WHERE id LIKE 'qwen%';
@@ -533,21 +533,21 @@ SET ai.model_profile = 'warehouse_cloud';
 SET ai.reviewer_profile = 'warehouse_cloud';
 SET ai.knowledge_rag = on;
 
-SELECT answer, model, finish_reason FROM ai.llm(NULL, 'Ответь одним словом: готово.');
+SELECT answer, model, finish_reason FROM ai.llm(NULL, 'Reply with one word: ready.');
 SELECT ai.create_conversation('Учёт материалов') AS conversation_id;
 ```
 
 In DBeaver, pass the returned UUID from the dialog to `:conversation_id` via the parameters window:
 
 ```sql
-SELECT ai.chat_text(CAST(:conversation_id AS uuid), 'Как устроен учёт материалов в базе?');
+SELECT ai.chat_text(CAST(:conversation_id AS uuid), 'How are materials tracked in the database?');
 ```
 
 In psql, the ID can be saved without manual copying:
 
 ```sql
 SELECT ai.create_conversation('Учёт материалов') AS conversation_id \gset
-SELECT ai.chat_text(:'conversation_id'::uuid, 'Как устроен учёт материалов в базе?');
+SELECT ai.chat_text(:'conversation_id'::uuid, 'How are materials tracked in the database?');
 ```
 
 Expected result: a text response from the model. With User RAG enabled and permitted materials, the response relies on the found fragments; links to sources are preserved in the dialog history.
@@ -559,7 +559,7 @@ Expected result: a text response from the model. With User RAG enabled and permi
 ```sql
 SELECT signature, ddl, assumptions, applied_skills
 FROM ai.make_func('draft_author.count_warehouses_demo',
-    'Создай функцию без аргументов. Верни bigint с количеством строк в material.warehouse.');
+    'Create a function with no arguments. Return the number of rows in material.warehouse as bigint.');
 ```
 
 Expected result: one row with the signature, ready DDL, and assumptions; the function is already created in the database.
@@ -571,7 +571,7 @@ For a new goal, omit `p_replace`. If `draft_author.warehouse_receipts` already e
 ```sql
 SELECT draft_id, ddl, assumptions, review FROM ai.prepare_func(
     'draft_author.warehouse_receipts',
-    'Посчитай официальные поступления в кг по одному складу за период. Склад и обе даты передаются при вызове.');
+    'Calculate official receipts in kilograms for one warehouse over a period. Pass the warehouse and both dates as arguments.');
 ```
 
 What to look for in the response:
@@ -603,7 +603,7 @@ SELECT * FROM ai.explain_generation('draft_author.warehouse_receipts(integer,dat
 
 ```sql
 SELECT draft_id, ddl, assumptions, review FROM ai.prepare_view(
-    'draft_author.completed_by_type', 'Покажи число завершённых услуг по видам');
+    'draft_author.completed_by_type', 'Show the number of completed services by service type.');
 ```
 
 Check the returned `draft_id` via `unified_verify.py --draft`, then call `ai.apply_draft` with the same ID. The view has no call parameters. To check an already published view, use `--view схема.имя`.
@@ -612,7 +612,7 @@ For a simple goal without a formal Skill, you can create the view immediately:
 
 ```sql
 SELECT view_name, ddl FROM ai.make_view('draft_author.draft_operations_demo',
-    'Покажи id, warehouse_id и operation_date из material.operation для строк со статусом draft.');
+    'Show id, warehouse_id, and operation_date from material.operation for rows with status draft.');
 ```
 
 ### 7.4 Adding External Documents
@@ -692,7 +692,7 @@ Expected result: a receipt with `version = 2`. If the latest version has changed
 ```sql
 SELECT ai.create_conversation('Учёт поступлений') AS conversation_id \gset
 SELECT answer FROM ai.chat(:'conversation_id'::uuid,
-  'Официальное складское поступление имеет operation_type=receipt и status=posted. Единица quantity — кг.');
+  'An official warehouse receipt has operation_type=receipt and status=posted. The unit for quantity is kilograms.');
 SELECT ai.draft_skill(:'conversation_id'::uuid, 'warehouse-notes', 'material') AS skill_draft \gset
 SELECT jsonb_pretty(:'skill_draft'::jsonb);
 ```
@@ -781,15 +781,15 @@ BEGIN READ ONLY;
 SELECT plan, advice, documentation_sources, requires_independent_verification
 FROM ai.optimize_query_with_context(
     'SELECT draft_author.warehouse_receipts(1, DATE ''2026-03-01'', DATE ''2026-04-01'')',
-    'Оцени план и предложи изменение с сохранением меры, фильтров и границ',
+    'Assess the plan and propose a change that preserves the measure, filters, and boundaries.',
     NULL, 'draft_author.warehouse_receipts(integer,date,date)');
 COMMIT;
 
--- Применение оптимизации — только новым черновиком:
+-- Apply the optimization through a new draft.
 SELECT draft_id, ddl FROM ai.prepare_func('draft_author.warehouse_receipts',
-    'Сохрани сумму официальных поступлений по складу и интервал [начало, конец). Перенеси отбор в CTE eligible.',
+    'Preserve the total of official receipts for the warehouse and the interval [start, end). Move the filtering into the eligible CTE.',
     true);
--- затем независимая проверка draft_id и apply_draft
+-- Then verify draft_id independently and run apply_draft.
 ```
 
 The optimizer changes nothing in the database: it returns an estimated plan and recommendations. The `requires_independent_verification = true` flag indicates that applying the change is possible only via the managed path described in 7.2.
@@ -811,7 +811,7 @@ SELECT ai_fdw.diagnostics('llm_unified_demo')::text;   -- ok, latency_ms, model_
 ```sql
 BEGIN;
 SELECT ai.llm_query_cursor(
-  p_instruction => 'Извлеки товарные позиции, количество и единицы измерения',
+  p_instruction => 'Extract the line items, quantities, and units of measure.',
   p_document_ids => ARRAY[101,102]::bigint[], p_profile => 'unified_demo') AS cur \gset
 FETCH ALL FROM :"cur";
 COMMIT;
@@ -824,7 +824,7 @@ Expected result: 4 items (101: Sheet Steel 120 kg, Copper 35 kg; 102: Aluminum 8
 ```sql
 SELECT material, unit, SUM(quantity) AS total_quantity
 FROM ai.llm_query(
-  p_instruction => 'Извлеки товарные позиции', p_document_ids => ARRAY[101,102]::bigint[],
+  p_instruction => 'Extract the line items.', p_document_ids => ARRAY[101,102]::bigint[],
   p_profile => 'unified_demo',
   p_schema => '[{"name":"material","type":"text"},{"name":"quantity","type":"numeric"},{"name":"unit","type":"text"}]'::jsonb)
   AS t(material text, quantity numeric, unit text)
