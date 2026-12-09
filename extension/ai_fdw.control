@@ -1,0 +1,6 @@
+comment = 'Unified AI model transport over FOREIGN SERVER and USER MAPPING (controlled libcurl egress, ai_fdw.so required)'
+default_version = '0.2.0'
+encoding = 'UTF8'
+schema = 'ai_fdw'
+relocatable = false
+requires = 'http'

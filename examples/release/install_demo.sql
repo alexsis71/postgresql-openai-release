@@ -15,7 +15,7 @@ BEGIN
 END
 $demo$;
 
-CREATE EXTENSION IF NOT EXISTS http;
+CREATE EXTENSION IF NOT EXISTS ai_fdw CASCADE;
 CREATE EXTENSION IF NOT EXISTS postgresql_openai;
 \ir ../../synthetic_lab/schema/01_material.sql
 \ir ../../synthetic_lab/schema/02_service.sql
