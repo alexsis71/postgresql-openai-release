@@ -22,6 +22,24 @@ WHERE extname IN ('ai_fdw', 'postgresql_openai') ORDER BY extname;
 
 Ожидаемые версии — ai_fdw 0.2.0 и postgresql_openai 0.4.5.
 
+## Docker
+
+Соберите образ из корня релизного репозитория или из распакованного архива для Docker. Dockerfile собирает ai_fdw.so для PostgreSQL 17 и устанавливает pgsql-http.
+
+```sh
+docker build -t postgresql-openai:0.4.5 .
+docker run -d --name postgresql-openai \
+  --env POSTGRES_DB=ai_demo \
+  --env POSTGRES_PASSWORD_FILE=/run/secrets/postgres_password \
+  --mount type=bind,source=/absolute/path/to/postgres_password,target=/run/secrets/postgres_password,readonly \
+  --mount source=postgresql-openai-data,target=/var/lib/postgresql/data \
+  -p 127.0.0.1:5432:5432 postgresql-openai:0.4.5
+docker exec postgresql-openai psql -U postgres -d ai_demo -c '\dx'
+```
+
+Укажите абсолютный путь к подготовленному файлу пароля. При первом запуске с пустым томом образ создаёт ai_fdw 0.2.0 и postgresql_openai 0.4.5 в базе POSTGRES_DB. Для существующего тома примените SQL-обновления из следующего раздела. [Инициализация официального образа PostgreSQL](https://github.com/docker-library/docs/blob/master/postgres/README.md#initialization-scripts)
+
+
 ## Обновление
 
 Сделайте резервную копию и установите новые файлы расширений и библиотеку. Если ai_fdw ещё отсутствует, создайте его через CREATE EXTENSION ai_fdw CASCADE. Для установленного ai_fdw 0.1.0 сначала обновите транспорт. Затем обновите postgresql_openai.
