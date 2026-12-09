@@ -4,7 +4,7 @@
 
 The English examples use English comments and model prompts. Sample documents and search terms retain their original wording so full-text search examples work with the same data. The invoice fixtures under `demo/` and trusted verification tools under `scripts/` are in the source repository.
 
-Appendix to the [`postgresql_openai` 0.4.5 developer guide](developer_guide.md). Six scenarios form one end-to-end case: from the warehouse manager's request to verified SQL objects and their maintenance; the seventh scenario demonstrates an adjacent workflow — extracting data from unstructured documents. The commands are designed for a PostgreSQL developer familiar with `SELECT` who is just starting to work with the extension. Terms (profile, snapshot, binding, attestation, Structured Query) are defined in the [guide glossary](developer_guide.md#3-core-concepts).
+Appendix to the [`postgresql_openai` 0.4.6 developer guide](developer_guide.md). Six scenarios form one end-to-end case: from the warehouse manager's request to verified SQL objects and their maintenance; the seventh scenario demonstrates an adjacent workflow — extracting data from unstructured documents. The commands are designed for a PostgreSQL developer familiar with `SELECT` who is just starting to work with the extension. Terms (profile, snapshot, binding, attestation, Structured Query) are defined in the [guide glossary](developer_guide.md#3-core-concepts).
 
 > **Warehouse Manager:** "At month-end, I need two numbers: how much material was received into the warehouse and how many receipts are still pending in drafts. I want to see which drafts these are."
 

@@ -1,10 +1,10 @@
-# Developer Guide — postgresql_openai 0.4.5
+# Developer Guide — postgresql_openai 0.4.6
 
 [Русская версия](ru/developer_guide.md)
 
 The English examples use English comments and model prompts. Sample documents and search terms retain their original wording so full-text search examples work with the same data. The invoice fixtures under `demo/` and trusted verification tools under `scripts/` are in the source repository.
 
-Developer guide: how to install the extension, connect a model, upload documents, publish a Skill, safely create SQL objects, and extract structured data from documents. All signatures are verified against `sql/install_*.sql` version 0.4.5. Starting from 0.3.x, all calls to external model APIs go through a unified transport `ai_fdw` 0.2.0 (FOREIGN SERVER + USER MAPPING); direct HTTP calls from `postgresql_openai` have been removed. HTTP egress is performed via a controlled libcurl path in `ai_fdw.so` (redirects are rejected), therefore **`ai_fdw.so` is mandatory for the transport**.
+Developer guide: how to install the extension, connect a model, upload documents, publish a Skill, safely create SQL objects, and extract structured data from documents. All signatures are verified against `sql/install_*.sql` version 0.4.6. Starting from 0.3.x, all calls to external model APIs go through a unified transport `ai_fdw` 0.2.0 (FOREIGN SERVER + USER MAPPING); direct HTTP calls from `postgresql_openai` have been removed. HTTP egress is performed via a controlled libcurl path in `ai_fdw.so` (redirects are rejected), therefore **`ai_fdw.so` is mandatory for the transport**.
 
 See the [installation instructions](../README.md), [Unified Skills examples](../examples/unified_skills/skills.sql), and the [warehouse case study](developer_guide_case_study.md).
 
@@ -90,7 +90,7 @@ SELECT extname, extversion FROM pg_extension
 WHERE extname IN ('ai_fdw', 'postgresql_openai') ORDER BY extname;
 ```
 
-Expected result: `ai_fdw 0.2.0` and `postgresql_openai 0.4.5`. Updating an existing installation — `ALTER EXTENSION postgresql_openai UPDATE TO '0.4.5';` (backup first); profiles without `server_name` are automatically attached to FOREIGN SERVER. Details — in the [installation instructions](../README.md) and [migration guide](migration_guide.md). **Build and install `ai_fdw.so`** (`make -C c && make -C c install`, PGXS + libcurl-dev) before `CREATE EXTENSION ai_fdw`: HTTP transport and FDW Handler reside in this library; without it, ai_fdw installation fails before network access.
+Expected result: `ai_fdw 0.2.0` and `postgresql_openai 0.4.6`. Updating an existing installation — `ALTER EXTENSION postgresql_openai UPDATE TO '0.4.6';` (backup first); profiles without `server_name` are automatically attached to FOREIGN SERVER. Details — in the [installation instructions](../README.md) and [migration guide](migration_guide.md). **Build and install `ai_fdw.so`** (`make -C c && make -C c install`, PGXS + libcurl-dev) before `CREATE EXTENSION ai_fdw`: HTTP transport and FDW Handler reside in this library; without it, ai_fdw installation fails before network access.
 
 **Step 2. Deploy the demo database** (from the root of the release repository):
 

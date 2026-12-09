@@ -22,7 +22,7 @@
 - Application roles lack direct `INSERT`, `UPDATE`, and `DELETE` on `ai.llm_query_run`. The trusted Structured Query path calls `_sq_record_run` and `_sq_set_status`. Those helpers are closed to `PUBLIC`.
 - The engine builds its own document snapshot. It checks the effective caller's `SELECT` privilege on every field sent to the model (`id`, `title`, and `content`) and applies the owner or reader predicate. A missing privilege results in denial before HTTP. The engine has no caller-supplied snapshot parameter.
 - Journal fields such as role, server, Skill version, usage ID, hashes, and row count come from the actual call and result. RLS on `effective_role` limits which rows the caller can see. `source_sha256` hashes the exact snapshot sent, and `usage_id` refers to that call. The journal excludes credentials, full documents, the full prompt, and the full response.
-- `COMMIT` preserves the journal and `ROLLBACK` discards it. A rollback cannot undo a completed external request. In a read-only transaction the journal write fails with `25006` after the model call.
+- `COMMIT` preserves the journal and `ROLLBACK` discards it. A rollback cannot undo a completed external request. Structured Query returns `25006` before the model call in a read-only transaction. [Read-only transactions](read_only.md)
 
 ## Foreign tables
 

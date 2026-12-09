@@ -1,5 +1,5 @@
 comment = 'OpenAI-compatible models and SQL generation for PostgreSQL'
-default_version = '0.4.5'
+default_version = '0.4.6'
 encoding = 'UTF8'
 schema = 'ai'
 relocatable = false

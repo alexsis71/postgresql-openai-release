@@ -1,10 +1,10 @@
-# Инструкция разработчика — postgresql_openai 0.4.5
+# Инструкция разработчика — postgresql_openai 0.4.6
 
 [English](../developer_guide.md)
 
 Команды SQL одинаковы в обеих версиях. Примеры накладных в `demo/` и скрипты доверенной проверки в `scripts/` находятся в исходном репозитории.
 
-Руководство для разработчика: как установить расширение, подключить модель, загрузить документы, выпустить Skill, безопасно создавать SQL-объекты и извлекать структурированные данные из документов. Все сигнатуры сверены с `sql/install_*.sql` версии 0.4.5. Начиная с 0.3.x все обращения к внешним API моделей идут через единый транспорт `ai_fdw` 0.2.0 (FOREIGN SERVER + USER MAPPING); прямые HTTP-вызовы из `postgresql_openai` удалены. HTTP-егресс выполняет контролируемый libcurl-путь в `ai_fdw.so` (редиректы отклоняются), поэтому **`ai_fdw.so` обязателен для транспорта**.
+Руководство для разработчика: как установить расширение, подключить модель, загрузить документы, выпустить Skill, безопасно создавать SQL-объекты и извлекать структурированные данные из документов. Все сигнатуры сверены с `sql/install_*.sql` версии 0.4.6. Начиная с 0.3.x все обращения к внешним API моделей идут через единый транспорт `ai_fdw` 0.2.0 (FOREIGN SERVER + USER MAPPING); прямые HTTP-вызовы из `postgresql_openai` удалены. HTTP-егресс выполняет контролируемый libcurl-путь в `ai_fdw.so` (редиректы отклоняются), поэтому **`ai_fdw.so` обязателен для транспорта**.
 
 Смежные документы: [архитектура интеграции](structured_query.md) · [установка релиза](README.md) · [Knowledge Layer](README.md#дальше) · [Unified Skills](../../examples/unified_skills/skills.sql) · [работа в psql и DBeaver](developer_guide_case_study.md).
 
@@ -90,7 +90,7 @@ SELECT extname, extversion FROM pg_extension
 WHERE extname IN ('ai_fdw', 'postgresql_openai') ORDER BY extname;
 ```
 
-Ожидаемый результат: `ai_fdw 0.2.0` и `postgresql_openai 0.4.5`. Обновление существующей установки — `ALTER EXTENSION postgresql_openai UPDATE TO '0.4.5';` (сначала резервная копия); профили без `server_name` автоматически прикрепляются к FOREIGN SERVER. Подробности — в [инструкции установки](README.md) и [руководстве по миграции](migration_guide.md). **Соберите и установите `ai_fdw.so`** (`make -C c && make -C c install`, PGXS + libcurl-dev) до `CREATE EXTENSION ai_fdw`: HTTP-транспорт и FDW Handler живут в этой библиотеке; без неё установка ai_fdw завершается отказом до выхода в сеть.
+Ожидаемый результат: `ai_fdw 0.2.0` и `postgresql_openai 0.4.6`. Обновление существующей установки — `ALTER EXTENSION postgresql_openai UPDATE TO '0.4.6';` (сначала резервная копия); профили без `server_name` автоматически прикрепляются к FOREIGN SERVER. Подробности — в [инструкции установки](README.md) и [руководстве по миграции](migration_guide.md). **Соберите и установите `ai_fdw.so`** (`make -C c && make -C c install`, PGXS + libcurl-dev) до `CREATE EXTENSION ai_fdw`: HTTP-транспорт и FDW Handler живут в этой библиотеке; без неё установка ai_fdw завершается отказом до выхода в сеть.
 
 **Шаг 2. Разверните демонстрационную базу** (из корня релизного репозитория):
 

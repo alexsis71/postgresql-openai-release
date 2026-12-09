@@ -5,7 +5,7 @@
    PostgreSQL server headers). **C-транспорт обязателен для HTTP** — без `ai_fdw.so`
    `CREATE EXTENSION ai_fdw` завершается отказом до выхода в сеть.
 2. `CREATE EXTENSION ai_fdw CASCADE; CREATE EXTENSION postgresql_openai;`
-   Версии: ai_fdw 0.2.0, postgresql_openai 0.4.5.
+   Версии — ai_fdw 0.2.0 и postgresql_openai 0.4.6.
 3. Профили регистрируются через `ai.register_model_profile` — сервер создаётся автоматически,
    секрет привязывается к серверу и переносит исходный allowed_roles.
 
@@ -45,7 +45,11 @@ SELECT ai_fdw.bind_secret('имя_секрета', 'имя_сервера');
 После явной перепривязки разрешённая роль успешно вызывает API; роль вне списка, чужой сервер
 и изменённый endpoint по-прежнему дают отказ.
 
-## Обновление postgresql_openai (0.2.x / 0.3.x / 0.4.x → 0.4.5)
+## Обновление с 0.4.5 до 0.4.6
+
+Установите SQL-файлы и файл control из пакета 0.4.6 и выполните `ALTER EXTENSION postgresql_openai UPDATE TO '0.4.6';`. Используйте установленную совместимую библиотеку ai_fdw 0.2.0. Для более ранних версий сначала выполните переход, описанный ниже. [Режим READ ONLY](read_only.md)
+
+## Обновление более ранних версий до 0.4.5
 1. Собрать и установить новые файлы расширений (`scripts/build_extension.py`,
    `scripts/build_ai_fdw.py`) и `ai_fdw.so`.
 2. `ALTER EXTENSION postgresql_openai UPDATE TO '0.4.5';`

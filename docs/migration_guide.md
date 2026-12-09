@@ -3,7 +3,7 @@
 ## New installations
 
 1. Build and install `ai_fdw.so` using `make -C c` and `make -C c install`. The build requires libcurl development files and PostgreSQL server headers. Without the library, `CREATE EXTENSION ai_fdw` fails before any network request.
-2. Run `CREATE EXTENSION ai_fdw CASCADE;` and then `CREATE EXTENSION postgresql_openai;`. The installed versions are ai_fdw 0.2.0 and postgresql_openai 0.4.5.
+2. Run `CREATE EXTENSION ai_fdw CASCADE;` and then `CREATE EXTENSION postgresql_openai;`. The installed versions are ai_fdw 0.2.0 and postgresql_openai 0.4.6.
 3. Register profiles with `ai.register_model_profile`, which creates the foreign server. When an authenticated profile is attached, its secret is bound to the server and its original `allowed_roles` is carried over.
 
 ## Upgrading ai_fdw from 0.1.0 to 0.2.0
@@ -22,7 +22,11 @@ If a secret is referenced by multiple servers or by none, the migration clears t
 
 After rebinding, an allowed role can call the API. A role outside the list, another server, or a changed endpoint still produces a denial.
 
-## Upgrading postgresql_openai to 0.4.5
+## Upgrading from 0.4.5 to 0.4.6
+
+Install the control and SQL files from the 0.4.6 package, then run `ALTER EXTENSION postgresql_openai UPDATE TO '0.4.6';`. Keep the compatible ai_fdw 0.2.0 library. For older versions, first follow the upgrade path below. [Read-only transactions](read_only.md)
+
+## Upgrading older versions to 0.4.5
 
 1. Back up the database and install the new extension SQL, control files, and `ai_fdw.so`. Install ai_fdw 0.2.0 or upgrade it first. The package includes direct updates from postgresql_openai 0.2.13, 0.2.14, 0.4.2, and 0.4.4.
 2. Run `ALTER EXTENSION postgresql_openai UPDATE TO '0.4.5';`.
