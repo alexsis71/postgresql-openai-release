@@ -1,8 +1,101 @@
-# postgresql_openai 0.4.6
+# PostgreSQL OpenAI
 
-[Русская документация](docs/ru/README.md)
+**Knowledge-driven SQL development and semantic foreign tables**
 
-Use an OpenAI-compatible API from SQL in PostgreSQL 17. The Docker build includes the ai_fdw 0.2.0 transport and Structured Query for extracting typed data from documents through a SQL cursor, a table function, or a semantic foreign table. ai_fdw binds credentials to the server, endpoint, and allowed roles. The transport rejects HTTP redirects.
+[Русская документация](docs/ru/README.md) · [Quick start](#quick-start) · [Latest release](https://github.com/alexsis71/postgresql-openai-release/releases/latest) · [Developer guide](docs/developer_guide.md)
+
+**Bring AI into PostgreSQL, not PostgreSQL into AI.**
+
+`postgresql_openai` and `ai_fdw` integrate language models into PostgreSQL development and data processing through native SQL interfaces. Connect local or external OpenAI-compatible APIs, reuse domain knowledge, generate and review SQL, and extract typed rows from documents.
+
+Current release: **postgresql_openai 0.4.6 / ai_fdw 0.2.0**. Validated on PostgreSQL 17.12. Docker deployment and native installation are available.
+
+## From documents to SQL
+
+Consider two invoices containing text rather than relational rows:
+
+| Invoice | Text |
+| --- | --- |
+| 001 | Sheet steel — 120 kg; Copper — 35 kg |
+| 002 | Aluminum — 80 kg; Sheet steel — 50 kg |
+
+After configuring a semantic foreign table for these documents, a developer can use ordinary SQL:
+
+```sql
+SELECT material, unit, SUM(quantity) AS total
+FROM ai.invoice_items
+GROUP BY material, unit
+ORDER BY material;
+```
+
+Illustrative result (English labels for readability):
+
+| material | unit | total |
+| --- | --- | ---: |
+| Aluminum | kg | 80 |
+| Copper | kg | 35 |
+| Sheet steel | kg | 170 |
+
+The model extracts values; PostgreSQL validates the structure, converts data types and performs the aggregation. The query assumes that the documents, model profile, permissions and foreign table have been configured. It is not a query against a default installation.
+
+The same Structured Query engine provides three SQL interfaces:
+
+| Interface | Use case |
+| --- | --- |
+| `ai.llm_query_cursor` | Explore documents with a dynamic result schema |
+| `ai.llm_query` | Return typed rows for SELECT, JOIN and aggregation |
+| Semantic FOREIGN TABLE | Expose a configured document source as a reusable SQL relation |
+
+See [Structured Query](docs/structured_query.md) and section 7.7 of the [developer guide](docs/developer_guide.md). Some invoice fixtures and verification tools referenced by that guide are part of the development repository, not this release repository.
+
+## What makes the project different
+
+- **Knowledge-driven SQL development.** Generate and review functions and views using database metadata, documentation and domain knowledge. For managed targets, the controlled prepare/verify/apply workflow requires current independent verification evidence before a draft can be applied.
+- **Unified Skills.** Versioned, reusable domain rules, SQL examples and object bindings supply context for generation, review and extraction. Formal Skills can additionally refer to independent verification packages.
+- **Knowledge Layer and RAG.** Search authorized business materials and PostgreSQL documentation; review and confirm proposed domain facts.
+- **Semantic foreign tables.** Extract information from documents into declared relational schemas. PostgreSQL handles JOIN, filtering and aggregation rather than delegating these computations to a model.
+- **PostgreSQL-native transport.** The mandatory `ai_fdw.so` library uses libcurl for completions, embeddings, model discovery and diagnostics. FOREIGN SERVER and USER MAPPING control endpoints and credentials. Redirects are rejected. `pgsql-http` remains a compatibility dependency.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    U["PostgreSQL users and applications"]
+    U --> G["SQL generation and review"]
+    U --> Q["Structured Query"]
+    U --> C["AI chat"]
+    K["Knowledge and Unified Skills"] --> G
+    K --> Q
+    K --> C
+    G --> T["ai_fdw: unified model transport"]
+    Q --> T
+    C --> T
+    T --> L["Local and external OpenAI-compatible APIs"]
+    Q --> R["Typed rows: cursor, function, foreign table"]
+    G --> V["Independent verification for managed drafts"]
+```
+
+The design separates interpretation from computation. Language models interpret instructions and generate candidates; PostgreSQL supplies types, relational operations, privileges and verifiable execution. Structural validity is not proof of factual accuracy.
+
+## Quick start
+
+1. Download the [latest release](https://github.com/alexsis71/postgresql-openai-release/releases/latest) and check its `SHA256SUMS`. For a new installation, use the Docker archive or build the native library and install the extension files as described below.
+2. Follow [Docker](#docker) or [native installation](#installation). Verify the extension versions before proceeding.
+3. Follow section 2 of the [developer guide](docs/developer_guide.md) to install and check the synthetic demo in a separate database, configure the model endpoint and make a first model call. The API must be reachable from the PostgreSQL server; a paid external service is not required if a compatible local API is available.
+4. Explore the [warehouse receipts case study](docs/developer_guide_case_study.md) and [Structured Query](docs/structured_query.md).
+
+The release demo's installation and configuration scripts are under [examples/release](examples/release/). The full independent SQL verification workflow and invoice fixture scripts described in the developer guide are not all included here.
+
+## Known limitations
+
+- Extraction is model-dependent; valid types and source document IDs do not guarantee accurate or complete extraction, or exact grounding in a source excerpt.
+- Results are materialized per Foreign Scan node. Separate nodes, including a self-join, can generate independent calls and different results. Explicit materialization can help reuse a result.
+- Structured Query requires a read-write transaction. Since 0.4.6 it rejects read-only extraction before contacting the model; plain EXPLAIN and eligible read-only operations remain available.
+- External requests cannot be rolled back. The transactional journal is not an independent audit of every external call.
+- The typed function requires both a JSON schema and a matching SQL column definition list. A mismatch between them can be detected after a model call.
+- PostgreSQL 17.12 is the validated platform; broader version and platform support is not claimed.
+
+See [security model](docs/security_model.md), [read-only transactions](docs/read_only.md) and [release notes](docs/release_notes.md).
 
 ## Installation
 
@@ -61,3 +154,9 @@ The SQL package supports a direct upgrade from 0.4.5. The full Docker archive al
 - [Read-only transactions](docs/read_only.md)
 - [Release notes](docs/release_notes.md)
 - To try the demo in a separate database, run [install_demo.sql](examples/release/install_demo.sql) and [check_demo.sql](examples/release/check_demo.sql). Use [configure_demo_model.sql](examples/release/configure_demo_model.sql) to configure the model endpoint.
+
+## Community
+
+Technical feedback, reproducible issues and practical use cases are welcome. See [Contributing](CONTRIBUTING.md), [Roadmap](ROADMAP.md), [Security reporting](SECURITY.md) and [GitHub Issues](https://github.com/alexsis71/postgresql-openai-release/issues).
+
+This is the public release repository. Some development tooling is maintained separately. No repository-wide license is currently declared; public availability does not itself grant permission to redistribute or modify the code. See applicable notices and contact the maintainer about licensing.
