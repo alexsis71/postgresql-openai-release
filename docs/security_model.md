@@ -1,55 +1,32 @@
-# Модель безопасности
+# Security model
 
-## Транспорт и егресс
-- HTTP-егресс — единый контролируемый libcurl-путь `ai_fdw._http_request` (в `ai_fdw.so`):
-  `CURLOPT_FOLLOWLOCATION=0`, `CURLOPT_MAXREDIRS=0`. Автоматические редиректы отклоняются
-  (3xx → SQLSTATE 58000); запрос к назначению Location не выполняется. `ai_fdw.so` обязателен
-  для транспорта; без него операция завершается отказом до выхода в сеть.
-- pgsql-http остаётся зависимостью совместимости, но для егресса не используется; прямой вызов
-  его функций непривилегированными ролями запрещён (REVOKE на схему/функции).
-- Адрес API фиксирован параметрами сервера (`base_url`); подмена через параметры запроса невозможна.
-  Разрешённое назначение — только host сервера; оператор дополнительно ограничивает исходящую сеть.
-- Эффективная роль: GUC role / session_user; корректно после SET ROLE / RESET ROLE.
-- SECURITY DEFINER-функции транспорта проверяют исходную роль, не повышают привилегии.
-- USAGE ON FOREIGN SERVER обязателен; USER MAPPING выбирается по эффективной роли.
-- Персональная ошибка авторизации не переключает на PUBLIC-учётные данные.
-- PUBLIC mapping — только при allow_public_mapping=true (явная политика сервера).
-- Коды ошибок 4xx санитаризованы (короткий безопасный токен); произвольный текст провайдера
-  и ключи не попадают в сообщения. Лимит размера ответа enforced в libcurl-пути.
+## Transport and outbound requests
 
-## Секреты (IR01)
-- `ai_fdw.secret`: доступ по ссылке `secret_ref`; ключи не попадают в журналы/диагностику/ответы.
-- Секрет может быть привязан к конкретному серверу и его endpoint (`server_name`, `endpoint`,
-  `ai_fdw.bind_secret`). Привязанный секрет отклоняется на любом другом сервере и после смены
-  endpoint исходного сервера — до HTTP-вызова.
-- Пустой `allowed_roles` запрещает использование секрета до явного назначения прав.
-- Создание/изменение USER MAPPING само по себе не даёт доступ к секрету.
-- Миграция профиля (`ai.attach_profile_server`) переносит исходный `allowed_roles` без расширения
-  доступа и привязывает секрет к серверу профиля.
+- Model API requests use the controlled libcurl path in `ai_fdw.so` through `ai_fdw._http_request`. The transport disables redirects with `CURLOPT_FOLLOWLOCATION=0` and `CURLOPT_MAXREDIRS=0`. It returns SQLSTATE `58000` for redirects and sends zero requests to the `Location` destination.
+- The transport requires `ai_fdw.so` and fails before a network request when the library is unavailable. pgsql-http remains a compatibility dependency. Unprivileged roles lack direct access to its schema and functions.
+- The foreign server's `base_url` fixes the API destination. Request parameters cannot replace it. The operator controls outbound network access separately.
+- The effective role comes from the session's role setting or `session_user`, including after `SET ROLE` or `RESET ROLE`. Transport functions check the original role even when running as `SECURITY DEFINER`.
+- The caller needs `USAGE` on the foreign server. The transport selects a user mapping for the effective role. A failed authorization through a personal mapping does not fall back to public credentials. Public mappings require `allow_public_mapping=true`.
+- HTTP error codes are normalized to a short, safe token for diagnostics. The libcurl path limits response size.
 
-## Документы и журнал (IR08)
-- Документы `ai.structured_document`: RLS владелец/reader_oid.
-- Журнал `ai.llm_query_run`: append-only для приложения. Прямые INSERT/UPDATE/DELETE отозваны;
-  помощники записи `_sq_record_run` и смены статуса `_sq_set_status` не доступны PUBLIC — их
-  вызывает только доверенный SECURITY DEFINER-путь Structured Query. Движок `_llm_query_execute`
-  сам выбирает снимок документов под правами вызывающей роли (проверка SELECT на все отправляемые
-  модели поля `id`/`title`/`content` и предикат видимости владелец/`reader_oid` для эффективной
-  роли; отказ до HTTP при отсутствии любого права) и не принимает содержимое от вызывающего
-  (`p_docs` удалён) — прямой вызов движка не внедряет контент в обход прав. Поля
-  события (роль, сервер, версия Skill, usage_id, хеши, число строк) формируются из фактического
-  вызова и результата. Прикладная роль не может фабриковать событие без реального вызова модели,
-  изменить/удалить запись или выдать себя за другую роль. Чтение своих строк — RLS по `effective_role`.
-- `source_sha256` — отпечаток фактически отправленного снимка документов; `usage_id` связан с
-  конкретным вызовом. Ключи, содержимое документов, полный промпт/ответ не пишутся.
-- Журнал транзакционный: COMMIT сохраняет, ROLLBACK откатывает; откат не отменяет состоявшийся
-  вызов внешнего API. В READ ONLY запись журнала невозможна (25006 после вызова) — ограничение.
+## Secrets (IR01)
 
-## Внешние таблицы
-- Read-only; изменение данных запрещено; параллельное сканирование не включено.
-- Объявленный SERVER внешней таблицы авторитетен для маршрута извлечения (IR03).
-- Пользовательская опция `engine` удалена; движок извлечения зафиксирован (IR07).
-- FDW учитывает роль механизма проверки прав PostgreSQL; доступ через view не повышает привилегии
-  (консервативная семантика: вызывающему нужны собственные права на сервер).
-- Structured Query делегирование (IR04): минимальный документированный набор — EXECUTE на
-  публичные `ai.llm_query_cursor`/`ai.llm_query` и внутренний SQ-цепочкой, SELECT документов (RLS),
-  USAGE сервера, USER MAPPING.
+- `ai_fdw.secret` stores keys referenced by `secret_ref`. Keys are excluded from logs, diagnostics, and responses.
+- `ai_fdw.bind_secret` binds a secret to a specific server and endpoint. A different server or a changed endpoint is denied before HTTP.
+- An empty `allowed_roles` denies use until an administrator explicitly assigns access. Creating or altering a user mapping by itself does not grant use of the secret.
+- Profile migration by `ai.attach_profile_server` preserves the original allowlist and binds the secret to the profile's server.
+
+## Documents and journal (IR08)
+
+- Row visibility for `ai.structured_document` follows ownership or membership in the role identified by `reader_oid`.
+- Application roles lack direct `INSERT`, `UPDATE`, and `DELETE` on `ai.llm_query_run`. The trusted Structured Query path calls `_sq_record_run` and `_sq_set_status`. Those helpers are closed to `PUBLIC`.
+- The engine builds its own document snapshot. It checks the effective caller's `SELECT` privilege on every field sent to the model (`id`, `title`, and `content`) and applies the owner or reader predicate. A missing privilege results in denial before HTTP. The engine has no caller-supplied snapshot parameter.
+- Journal fields such as role, server, Skill version, usage ID, hashes, and row count come from the actual call and result. RLS on `effective_role` limits which rows the caller can see. `source_sha256` hashes the exact snapshot sent, and `usage_id` refers to that call. The journal excludes credentials, full documents, the full prompt, and the full response.
+- `COMMIT` preserves the journal and `ROLLBACK` discards it. A rollback cannot undo a completed external request. In a read-only transaction the journal write fails with `25006` after the model call.
+
+## Foreign tables
+
+- Foreign tables are read-only and use serial scans.
+- The declared `SERVER` determines where a semantic foreign table sends the extraction request (IR03). The engine is fixed (IR07).
+- A view over a foreign table does not grant the caller privileges on the foreign server. The caller still needs server access.
+- Structured Query delegation (IR04) requires `EXECUTE` on the public interfaces and their required helper functions, document `SELECT` privileges subject to row visibility, server `USAGE`, and a user mapping.

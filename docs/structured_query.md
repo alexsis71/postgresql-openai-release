@@ -1,53 +1,29 @@
-# Structured Query Engine
+# Structured Query
 
-Общий механизм извлечения структурированных данных из документов через LLM.
-Используется тремя интерфейсами: ai.llm_query_cursor, ai.llm_query и semantic foreign tables.
+The shared engine extracts structured data from documents through an LLM. It powers `ai.llm_query_cursor`, `ai.llm_query`, and semantic foreign tables.
 
-## Документы
-ai.structured_document(id bigint, source, title, content, owner_oid, reader_oid, sha256).
-RLS: чтение владельцем или членом роли reader_oid. Демонстрационный набор — demo/demo_documents.sql.
+## Documents
 
-## Формат ответа модели
-{"columns":[{"name","type"}],"rows":[{...}]}. Допустимые типы: text, integer, bigint,
-numeric, boolean, date, timestamp, timestamptz, jsonb. Если провайдер поддерживает
-structured output / JSON Schema — требуемая схема передаётся модели до генерации.
+`ai.structured_document` stores `id`, `source`, `title`, `content`, `owner_oid`, `reader_oid`, and `sha256`. Row visibility follows ownership or membership in the reader role. The engine also checks access to the column values it sends to the model. [Security model](security_model.md)
 
-## Проверки на стороне PostgreSQL (ai._sq_validate)
-структура JSON; уникальность и допустимость имён колонок (защита от SQL-инъекций);
-допустимость типов; соответствие строк объявленной структуре; приведение значений;
-проверка document_id ∈ запрошенным; лимиты (≤32 колонок, ≤1000 строк, ≤1 MiB);
-обнаружение усечённого ответа (finish_reason ≠ stop). SQL строится расширением
-с quote_ident и параметризацией данных; модель не формирует исполняемый SQL.
+## Model responses and validation
 
-## Интерфейсы
-- ai.llm_query_cursor(instruction, document_ids, profile, skill DEFAULT NULL) → refcursor.
-  Проверка и типизация завершаются до открытия курсора; повторных вызовов LLM при FETCH нет.
-  Курсор живёт в одной транзакции; при autocommit/пулах соединений использовать явный BEGIN/COMMIT.
-- ai.llm_query(instruction, document_ids, profile, schema jsonb, skill DEFAULT NULL) → SETOF record.
-  Требуемая схема передаётся модели до генерации (явный параметр схемы — санкционированный
-  вариант вместо C-моста). Вызывающий задаёт согласованный column definition list;
-  несовместимая схема отклоняется. VOLATILE / PARALLEL UNSAFE.
-- Семантические внешние таблицы (resource 'structured_query') используют тот же движок.
+The model returns a JSON object with `columns` and `rows`. Each column definition specifies a name and a type. Supported types are `text`, `integer`, `bigint`, `numeric`, `boolean`, `date`, `timestamp`, `timestamptz`, and `jsonb`.
 
-## Семантические ограничения
-Модель сама интерпретирует поручение с учётом Skills/Knowledge; детерминированные проверки
-применяются к результату, а не к естественному языку. Успешная проверка JSON и типов не
-доказывает фактическую достоверность/полноту. Отсутствующие сведения — NULL, не выдумка.
-Содержимое документа трактуется как данные, а не инструкции.
+When the caller supplies a schema, the engine validates it before making the request and describes it in the prompt. PostgreSQL then checks the response structure, column names and uniqueness, supported types, row shape, value conversions, and whether returned document IDs belong to the requested set. The limits are 32 columns, 1,000 rows, and 1 MiB of structured response. The engine rejects incomplete responses whose finish reason differs from `stop`. The extension constructs the SQL, quotes identifiers, and passes data as a parameter.
 
-## Журнал ai.llm_query_run
-Транзакционный журнал (COMMIT сохраняет, ROLLBACK откатывает). Откат не отменяет состоявшийся
-вызов внешнего API; журнал не позиционируется как независимый аудит обращений к провайдеру.
-Поля: run_id, created_at, duration_ms, effective_role, instruction, document_ids, source_sha256,
-server_name, profile_name, model, model_revision, system_fingerprint, skill_id, skill_version,
-prompt_sha256, response_sha256, result_schema, row_count, executed_sql, validation_status,
-finish_reason, status, usage_id. Ключи, содержимое документов, полный промпт и ответ не пишутся.
-Доступ ограничен RLS по effective_role. Связь с ai.llm_usage через usage_id; Generation Provenance сохраняется.
+## SQL interfaces
 
-Журнал append-only для приложения (IR08): прямые INSERT/UPDATE/DELETE отозваны, запись только
-через SECURITY DEFINER `_sq_record_run` с принудительным effective_role. source_sha256 — отпечаток
-фактически отправленного снимка документов; usage_id связан с конкретным вызовом; skill_id/version
-отражают фактически разрешённую ссылку name@version (IR12). Требуемая JSON-схема валидируется до
-вызова модели (IR11); несовпадение column definition list с результатом SRF проверяется после
-генерации и стоит одного вызова. В READ ONLY запись журнала невозможна (25006 после вызова) —
-документированное ограничение (IR14). Для семантических FT объявленный SERVER авторитетен (IR03).
+- `ai.llm_query_cursor(p_instruction, p_document_ids, p_profile, p_skill DEFAULT NULL)` returns a `refcursor`. Validation and type conversion finish before the cursor opens. Subsequent `FETCH` statements reuse its result. Keep the cursor in one transaction using explicit `BEGIN` and `COMMIT` when needed.
+- `ai.llm_query(p_instruction, p_document_ids, p_profile, p_schema jsonb, p_skill DEFAULT NULL)` returns `SETOF record`. Provide a column definition list that matches the required schema. A mismatch with the SQL result descriptor is detected after generation and may cost one model call (IR11). The function is `VOLATILE` and `PARALLEL UNSAFE`.
+- A semantic foreign table with `resource 'structured_query'` uses the same engine. The declared `SERVER` determines the transport destination (IR03).
+
+## Interpretation and limits
+
+The model interprets the task using applicable Skills and knowledge. Validation checks the shape and types of the result. Factual accuracy and completeness depend on the input and model. The instructions tell the model to return `NULL` for missing information and treat document contents as data.
+
+## Run journal
+
+`ai.llm_query_run` records timing, effective role, instruction, document IDs, snapshot hash, server, profile, model, model metadata, actual Skill and version, prompt and response hashes, result schema, row count, generated SQL, validation, finish reason, status, and `usage_id`. The journal excludes credentials, source contents, and the full prompt and response. Row-level security limits access by `effective_role`. The `usage_id` links the record to `ai.llm_usage`.
+
+Only the trusted Structured Query path writes journal events (IR08). The snapshot hash reflects the input actually sent, and the Skill version reflects the resolved `name@version` reference (IR12). `COMMIT` preserves the journal. `ROLLBACK` rolls it back while an external API request remains completed. In a read-only transaction the journal write fails with SQLSTATE `25006` after the call (IR14).
