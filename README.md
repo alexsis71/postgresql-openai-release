@@ -60,19 +60,19 @@ See [Structured Query](docs/structured_query.md) and section 7.7 of the [develop
 
 ```mermaid
 flowchart TD
-    U["PostgreSQL users and applications"]
-    U --> G["SQL generation and review"]
+    U["PostgreSQL<br/>users and apps"]
+    U --> G["SQL generation<br/>and review"]
     U --> Q["Structured Query"]
     U --> C["AI chat"]
-    K["Knowledge and Unified Skills"] --> G
+    K["Knowledge and<br/>Unified Skills"] --> G
     K --> Q
     K --> C
-    G --> T["ai_fdw: unified model transport"]
+    G --> T["ai_fdw:<br/>unified transport"]
     Q --> T
     C --> T
-    T --> L["Local and external OpenAI-compatible APIs"]
-    Q --> R["Typed rows: cursor, function, foreign table"]
-    G --> V["Independent verification for managed drafts"]
+    T --> L["Local and external<br/>LLM APIs"]
+    Q --> R["Typed rows:<br/>cursor, function,<br/>foreign table"]
+    G --> V["Independent<br/>verification"]
 ```
 
 The design separates interpretation from computation. Language models interpret instructions and generate candidates; PostgreSQL supplies types, relational operations, privileges and verifiable execution. Structural validity is not proof of factual accuracy.
