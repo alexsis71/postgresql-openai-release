@@ -1,0 +1,168 @@
+{
+  "domain": "material",
+  "scope": "warehouse_receipts",
+  "kind": "function",
+  "shape": "scalar",
+  "arguments": [
+    {
+      "name": "entity",
+      "type": "integer"
+    },
+    {
+      "name": "starts",
+      "type": "date"
+    },
+    {
+      "name": "ends",
+      "type": "date"
+    }
+  ],
+  "relations": [
+    "material.operation"
+  ],
+  "decisions": {
+    "source": "material.operation",
+    "entity": "warehouse_id",
+    "measure": "quantity",
+    "aggregate": "sum",
+    "status": "posted",
+    "unit": "kg",
+    "join": "none",
+    "date": "operation_date",
+    "bounds": "[)",
+    "empty": "zero",
+    "null": "strict",
+    "argument_types": [
+      "integer",
+      "date",
+      "date"
+    ],
+    "return_type": "numeric",
+    "operation": "receipt"
+  },
+  "fixtures": [
+    {
+      "path": "synthetic_lab/schema/01_material.sql",
+      "sha256": "c82e9be6ab56f9f8e9a5e8d456ff1831ceaae4d23c04376242a3b7a2a186a40c"
+    },
+    {
+      "path": "examples/unified_skills/checks/material-receipts-fixture.sql",
+      "sha256": "16d9a15bd74fde4b570af3dd990b92005f02126851036188d20b2ffe2977163f"
+    }
+  ],
+  "period": "date",
+  "result": [
+    {
+      "name": "value",
+      "type": "numeric"
+    }
+  ],
+  "source": {
+    "relation": "material.operation",
+    "date": "operation_date",
+    "measure": "quantity",
+    "filters": {
+      "warehouse_id": "entity"
+    },
+    "constant_filters": {
+      "status": {
+        "type": "text",
+        "value": "posted"
+      },
+      "operation_type": {
+        "type": "text",
+        "value": "receipt"
+      }
+    }
+  },
+  "contract_options": {
+    "empty_period": 0,
+    "null_policy": null,
+    "missing_entity": 0
+  },
+  "checks": [
+    {
+      "id": "m02-1",
+      "property": "P4b",
+      "args": [
+        71,
+        "2026-03-09",
+        "2026-03-13"
+      ],
+      "expected": 11.5
+    },
+    {
+      "id": "m02-2",
+      "property": "P4b",
+      "args": [
+        73,
+        "2026-03-09",
+        "2026-03-13"
+      ],
+      "expected": 0
+    },
+    {
+      "id": "m02-3",
+      "property": "P4b",
+      "args": [
+        null,
+        "2026-03-09",
+        "2026-03-13"
+      ],
+      "expected": null
+    },
+    {
+      "id": "layout",
+      "property": "P6",
+      "args": [
+        71,
+        "2026-03-09",
+        "2026-03-13"
+      ],
+      "expected": 11.5
+    },
+    {
+      "id": "period-boundary",
+      "property": "P2a",
+      "args": [
+        71,
+        "2026-03-09",
+        "2026-03-13"
+      ],
+      "expected": 11.5
+    },
+    {
+      "id": "repeatability",
+      "property": "P11",
+      "args": [
+        71,
+        "2026-03-09",
+        "2026-03-13"
+      ],
+      "expected": 11.5
+    },
+    {
+      "id": "null-argument",
+      "property": "P8",
+      "args": [
+        null,
+        "2026-03-09",
+        "2026-03-13"
+      ],
+      "expected": null,
+      "options": {
+        "witness": "null"
+      }
+    },
+    {
+      "id": "empty-period",
+      "property": "P2b",
+      "args": [
+        71,
+        "2026-03-20",
+        "2026-03-21"
+      ],
+      "expected": 0
+    }
+  ]
+}

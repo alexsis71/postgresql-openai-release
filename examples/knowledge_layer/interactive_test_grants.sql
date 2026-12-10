@@ -5,6 +5,8 @@ GRANT USAGE,CREATE ON SCHEMA draft_author TO knowledge_author;
 GRANT SELECT ON ai.catalog_snapshot,ai.model_profile,ai.skill,ai.skill_binding TO knowledge_author;
 GRANT SELECT ON ai.generation_draft,ai.function_generation TO knowledge_author,knowledge_reader;
 GRANT INSERT ON ai.skill,ai.generation_draft,ai.function_generation,ai.llm_usage TO knowledge_author;
+-- The author needs the generated ID for INSERT ... RETURNING.
+GRANT SELECT (id) ON ai.llm_usage TO knowledge_author;
 GRANT UPDATE (skill_fingerprint,skill_resolution,status,status_detail,generation_id,applied_at)
     ON ai.generation_draft TO knowledge_author;
 GRANT USAGE ON SEQUENCE ai.generation_draft_id_seq,ai.function_generation_id_seq,ai.llm_usage_id_seq
