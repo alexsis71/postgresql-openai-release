@@ -82,7 +82,7 @@ def run(image, mock_image):
         measured("extensions", "SELECT current_setting('server_version_num');"
                  "SELECT string_agg(extname||'='||extversion, ',' ORDER BY extname) FROM pg_extension "
                  "WHERE extname IN ('ai_fdw','postgresql_openai');",
-                 expected="ai_fdw=0.2.0,postgresql_openai=0.4.6")
+                 expected="ai_fdw=0.2.0,postgresql_openai=0.4.7")
         print(docker(*psql, data="SELECT version();").stdout.strip(), flush=True)
         measured("setup", args=setup)
         measured("setup refuses collision", args=setup, state="P0001")
