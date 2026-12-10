@@ -1,10 +1,10 @@
-# Developer Guide — postgresql_openai 0.4.6
+# Developer Guide — postgresql_openai 0.4.7
 
 [Русская версия](ru/developer_guide.md)
 
 The [standalone invoice demo](../examples/structured_query/README.md) and [warehouse verification package](../examples/unified_skills/checks/README.md) are available from this checkout.
 
-Developer guide: how to install the extension, connect a model, upload documents, publish a Skill, safely create SQL objects, and extract structured data from documents. All signatures are verified against `sql/install_*.sql` version 0.4.6. Starting from 0.3.x, all calls to external model APIs go through a unified transport `ai_fdw` 0.2.0 (FOREIGN SERVER + USER MAPPING); direct HTTP calls from `postgresql_openai` have been removed. HTTP egress is performed via a controlled libcurl path in `ai_fdw.so` (redirects are rejected), therefore **`ai_fdw.so` is mandatory for the transport**.
+Developer guide: how to install the extension, connect a model, upload documents, publish a Skill, safely create SQL objects, and extract structured data from documents. All signatures are verified against `sql/install_*.sql` version 0.4.7. Starting from 0.3.x, all calls to external model APIs go through a unified transport `ai_fdw` 0.2.0 (FOREIGN SERVER + USER MAPPING); direct HTTP calls from `postgresql_openai` have been removed. HTTP egress is performed via a controlled libcurl path in `ai_fdw.so` (redirects are rejected), therefore **`ai_fdw.so` is mandatory for the transport**.
 
 See the [installation instructions](../README.md), [Unified Skills examples](../examples/unified_skills/skills.sql), and the [warehouse case study](developer_guide_case_study.md).
 
@@ -90,7 +90,7 @@ SELECT extname, extversion FROM pg_extension
 WHERE extname IN ('ai_fdw', 'postgresql_openai') ORDER BY extname;
 ```
 
-Expected result: `ai_fdw 0.2.0` and `postgresql_openai 0.4.6`. Updating an existing installation — `ALTER EXTENSION postgresql_openai UPDATE TO '0.4.6';` (backup first); profiles without `server_name` are automatically attached to FOREIGN SERVER. Details — in the [installation instructions](../README.md) and [migration guide](migration_guide.md). **Build and install `ai_fdw.so`** (`make -C c && make -C c install`, PGXS + libcurl-dev) before `CREATE EXTENSION ai_fdw`: HTTP transport and FDW Handler reside in this library; without it, ai_fdw installation fails before network access.
+Expected result: `ai_fdw 0.2.0` and `postgresql_openai 0.4.7`. Updating an existing installation — `ALTER EXTENSION postgresql_openai UPDATE TO '0.4.7';` (backup first); profiles without `server_name` are automatically attached to FOREIGN SERVER. Details — in the [installation instructions](../README.md) and [migration guide](migration_guide.md). **Build and install `ai_fdw.so`** (`make -C c && make -C c install`, PGXS + libcurl-dev) before `CREATE EXTENSION ai_fdw`: HTTP transport and FDW Handler reside in this library; without it, ai_fdw installation fails before network access.
 
 **Step 2. Deploy the demo database** (from the root of the release repository):
 
@@ -110,13 +110,16 @@ psql -d knowledge_layer_demo -v model_base_url="http://MODEL_HOST:8000/v1" -v mo
 
 The script registers profile `knowledge_demo` and enables `knowledge_text` for it (access to user materials). For an HTTPS provider with a key, see scenario 7.1. Set the password for role `knowledge_author` using the `\password knowledge_author` command in psql if you connect via password.
 
-**Step 4. Check the environment:**
+**Step 4. Check the environment as the demo administrator**, after configuring the profile.
 
 ```sql
 SELECT * FROM ai.check_environment();
+GRANT SELECT ON ai.llm_usage TO knowledge_author;
 ```
 
 Expected result: five rows (`http_available`, `http_installed`, `model_profiles`, `catalog_snapshots`, `embedding_profile`) with `ok = true` for the first four. `embedding_profile` may be `false` — then hybrid documentation search works as regular full-text search.
+
+The grant completes the demo role setup for `INSERT … RETURNING id` on the usage journal. The demo role lacks EXECUTE on `ai.check_environment(boolean)`. If you are connected as `knowledge_author`, proceed to the model check in step 5.
 
 **Step 5. Make the first call** in session `knowledge_author`:
 
@@ -193,6 +196,12 @@ Settings are specified via `SET` and apply to the current session. Default value
 | `ai.catalog_include_extensions` | whether to include extensions in the catalog snapshot (default `off`) |
 | `ai.enable_thinking` | sets `chat_template_kwargs.enable_thinking` with priority over the profile value |
 | `ai.reasoning_effort` | sets the corresponding top-level field. Model-specific parameters, e.g. Hy4 Flash `no_think`, are set in `request_options` of the profile |
+
+Starting with 0.4.7, mapped profiles use `ai.set_reasoning(profile, mode)` for a
+transaction override and `ai.set_model_profile_reasoning(profile, mode)` for the
+saved default. Both take the name from `ai.model_profile.profile`.
+The settings above continue to apply to unmapped profiles.
+[Configuration and examples for Qwen and Hy4](reasoning.md)
 
 The query completion timeout is stored in `ai.model_profile.timeout_ms`. The connection timeout is set by the transport.
 
@@ -306,7 +315,7 @@ What to choose for the task:
 ai.check_environment(p_network boolean DEFAULT false)
     RETURNS TABLE(check_name text, ok boolean, detail text)
 ```
-Checks: `http_available`, `http_installed`, `model_profiles`, `catalog_snapshots`, `embedding_profile`. With `p_network => true`, the function performs a GET request to `/models` for each profile and to the embeddings endpoint. For these probes, any response with status code 200–499 (including `401` and `404`) indicates that the HTTP node is responsive. To verify the key and model, perform an actual call to `ai.llm` or `ai.chat`.
+Checks: `http_available`, `http_installed`, `model_profiles`, `catalog_snapshots`, `embedding_profile`. With `p_network => true`, the function probes `/models` through the server configured for each profile, including the embeddings profile. The network check reports the result from `ai_fdw.diagnostics`. HTTP errors such as `401` and `404` produce `ok = false`. To verify the key and model, perform an actual call to `ai.llm` or `ai.chat`.
 
 ```sql
 ai.register_model_profile(p_base_url text, p_profile text DEFAULT NULL) RETURNS text
@@ -584,7 +593,7 @@ In the source repository, the trusted executor checks exactly the draft. Substit
 
 ```powershell
 $draftId = Read-Host 'ID черновика'
-python -B scripts/unified_verify.py --container my-pg --database knowledge_layer --draft $draftId
+python -B scripts/unified_verify.py --container my-pg --database knowledge_layer_demo --draft $draftId
 ```
 
 Expected result: JSON with the verdict and the result of each property; with `PASS`, the evidence is recorded in `ai.skill_verification`. Verdicts: `PASS` (all checks passed), `FAIL` (expected/actual value), `INCONCLUSIVE` (e.g., catalog discrepancy with the snapshot — update `init_catalog` and retry), `UNSUPPORTED` (admission denied), `ERROR` (preparation/execution failure).
@@ -594,6 +603,11 @@ In DBeaver, substitute the ID in both calls. In psql, use the numeric value of t
 ```sql
 SELECT ai.check_draft_text(CAST(:draft_id AS bigint));
 SELECT * FROM ai.apply_draft(CAST(:draft_id AS bigint));
+```
+
+After applying the draft, run this provenance query in the administrator session:
+
+```sql
 SELECT * FROM ai.explain_generation('draft_author.warehouse_receipts(integer,date,date)');
 ```
 
@@ -768,8 +782,8 @@ Expected result: string `material-receipts@2`. The call is rejected if the base 
 **S4/S5. Verification of an Existing Object** (LLM not required):
 
 ```powershell
-python scripts/unified_verify.py --container my-pg --function 'draft_author.warehouse_receipts(integer,date,date)'
-python scripts/unified_verify.py --container my-pg --view 'draft_author.completed_by_type'
+python scripts/unified_verify.py --container my-pg --database knowledge_layer_demo --function 'draft_author.warehouse_receipts(integer,date,date)'
+python scripts/unified_verify.py --container my-pg --database knowledge_layer_demo --view 'draft_author.completed_by_type'
 ```
 
 **Usage in Dialogue and Generation.** In `chat` and `llm`, you can pass `p_skills => ARRAY['material-receipts@1']`. `prepare_*` uses the target binding from `ai.skill_binding`. `draft_skill_from_artifacts` receives the Skill name and, when augmenting an existing Skill, an explicit `p_base_version`.

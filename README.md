@@ -8,7 +8,7 @@
 
 `postgresql_openai` and `ai_fdw` integrate language models into PostgreSQL development and data processing through native SQL interfaces. Connect local or external OpenAI-compatible APIs, reuse domain knowledge, generate and review SQL, and extract typed rows from documents.
 
-Current release: **postgresql_openai 0.4.6 / ai_fdw 0.2.0**. See [PostgreSQL compatibility](docs/compatibility.md) for tested source builds and published packages.
+Current release: **postgresql_openai 0.4.7 / ai_fdw 0.2.0**. See [PostgreSQL compatibility](docs/compatibility.md) for tested source builds and published packages.
 
 ## From documents to SQL
 
@@ -115,24 +115,24 @@ SELECT extname, extversion FROM pg_extension
 WHERE extname IN ('ai_fdw', 'postgresql_openai') ORDER BY extname;
 ```
 
-Expected versions are ai_fdw 0.2.0 and postgresql_openai 0.4.6.
+Expected versions are ai_fdw 0.2.0 and postgresql_openai 0.4.7.
 
 ## Docker
 
-Build from the repository root. The default Debian-based image uses PostgreSQL 17. The source Dockerfile also accepts a Debian trixie PostgreSQL base image via `--build-arg POSTGRES_IMAGE=...` and builds `ai_fdw.so` for that major. The original 0.4.6 Docker archive remains the PostgreSQL 17 build context. PostgreSQL 18 and 19 images expect a volume at `/var/lib/postgresql`; the command below uses the PostgreSQL 17 path.
+Build from the repository root. The default Debian-based image uses PostgreSQL 17. The source Dockerfile also accepts a Debian trixie PostgreSQL base image via `--build-arg POSTGRES_IMAGE=...` and builds `ai_fdw.so` for that major. PostgreSQL 18 and 19 images expect a volume at `/var/lib/postgresql`; the command below uses the PostgreSQL 17 path.
 
 ```sh
-docker build -t postgresql-openai:0.4.6 .
+docker build -t postgresql-openai:0.4.7 .
 docker run -d --name postgresql-openai \
   --env POSTGRES_DB=ai_demo \
   --env POSTGRES_PASSWORD_FILE=/run/secrets/postgres_password \
   --mount type=bind,source=/absolute/path/to/postgres_password,target=/run/secrets/postgres_password,readonly \
   --mount source=postgresql-openai-data,target=/var/lib/postgresql/data \
-  -p 127.0.0.1:5432:5432 postgresql-openai:0.4.6
+  -p 127.0.0.1:5432:5432 postgresql-openai:0.4.7
 docker exec postgresql-openai psql -U postgres -d ai_demo -c '\dx'
 ```
 
-Use the absolute path to the password file. On first startup with an empty volume, the image creates ai_fdw 0.2.0 and postgresql_openai 0.4.6 in `POSTGRES_DB`. For an existing volume, apply the SQL upgrade steps below. [Official PostgreSQL image initialization](https://github.com/docker-library/docs/blob/master/postgres/README.md#initialization-scripts)
+Use the absolute path to the password file. On first startup with an empty volume, the image creates ai_fdw 0.2.0 and postgresql_openai 0.4.7 in `POSTGRES_DB`. For an existing volume, apply the SQL upgrade steps below. [Official PostgreSQL image initialization](https://github.com/docker-library/docs/blob/master/postgres/README.md#initialization-scripts)
 
 ## Upgrading
 
@@ -140,10 +140,10 @@ Back up the database and install the new extension files and library. If ai_fdw 
 
 ```sql
 ALTER EXTENSION ai_fdw UPDATE TO '0.2.0';
-ALTER EXTENSION postgresql_openai UPDATE TO '0.4.6';
+ALTER EXTENSION postgresql_openai UPDATE TO '0.4.7';
 ```
 
-The SQL package supports a direct upgrade from 0.4.5. The full Docker archive also includes the existing upgrade paths from 0.2.13, 0.2.14, 0.4.2, and 0.4.4 via 0.4.5. Migration attaches profiles that lack a server. An administrator must resolve ambiguous secret bindings. [Migration guide](docs/migration_guide.md)
+The SQL package supports a direct upgrade from 0.4.6. The full Docker archive also includes the existing upgrade paths from 0.2.13, 0.2.14, 0.4.2, and 0.4.4 via 0.4.5 and 0.4.6. Migration attaches profiles that lack a server. An administrator must resolve ambiguous secret bindings. [Migration guide](docs/migration_guide.md)
 
 ## More information
 
@@ -152,6 +152,7 @@ The SQL package supports a direct upgrade from 0.4.5. The full Docker archive al
 - [Structured Query](docs/structured_query.md)
 - [Security model](docs/security_model.md)
 - [Read-only transactions](docs/read_only.md)
+- [Reasoning by model profile in 0.4.7](docs/reasoning.md)
 - [Release notes](docs/release_notes.md)
 - To try the demo in a separate database, run [install_demo.sql](examples/release/install_demo.sql) and [check_demo.sql](examples/release/check_demo.sql). Use [configure_demo_model.sql](examples/release/configure_demo_model.sql) to configure the model endpoint.
 

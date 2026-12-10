@@ -4,13 +4,11 @@
 
 Run the [public warehouse verification walkthrough](../examples/unified_skills/checks/README.md) for an executable version of scenario 3. It binds a public fixture as `material-receipts@2`. The original scenario below describes the formal policy and verification steps; its `@1` package and the scenario 6 replacement package are development assets.
 
-Appendix to the [`postgresql_openai` 0.4.6 developer guide](developer_guide.md). Six scenarios form one end-to-end case: from the warehouse manager's request to verified SQL objects and their maintenance; the seventh scenario demonstrates an adjacent workflow — extracting data from unstructured documents. The commands are designed for a PostgreSQL developer familiar with `SELECT` who is just starting to work with the extension. Terms (profile, snapshot, binding, attestation, Structured Query) are defined in the [guide glossary](developer_guide.md#3-core-concepts).
+This case uses the synthetic warehouse demo. Scenarios 1–6 build and verify a receipts report. Scenario 7 uses Structured Query to extract items from text invoices. The trusted verifier and invoice fixtures are available in the source checkout. [Developer guide](developer_guide.md)
 
-> **Warehouse Manager:** "At month-end, I need two numbers: how much material was received into the warehouse and how many receipts are still pending in drafts. I want to see which drafts these are."
+> **Warehouse Manager:** “When we close the month, I want to see how much material came into the warehouse. Tell me how many receipts are still in draft and show me the list.”
 
-From this request, it is not yet clear whether drafts are included in the official receipt, how quantity is measured, and what happens at the month boundary. By the end of the case, we will have: an official receipt function with an independent attestation `PASS`, a view for drafts, a methodology document in search, a simple Skill with a working procedure, and knowledge suggestions from the methodology. Scenario 6 shows what to do when a rule changes.
-
-The overarching idea of the case: **the model proposes, the human confirms, independent verification permits application**. The model's response is not the source of truth for either the number or the rule.
+Clarify which receipts count, which units to use, and where the reporting month ends.
 
 ## Case Map
 
@@ -26,8 +24,6 @@ The overarching idea of the case: **the model proposes, the human confirms, inde
 
 ## Preparation
 
-In the release demo database, grant the demo role access to the usage journal as an administrator with `GRANT SELECT ON ai.llm_usage TO knowledge_author;`. The usage insert needs this privilege to return its ID.
-
 What you will need:
 
 - a fresh demo database and model profile (steps 1–2 below);
@@ -35,22 +31,18 @@ What you will need:
 - for scenarios 3 and 6 — Docker for the isolated verifier. Use the linked public walkthrough for scenario 3. Scenario 6 describes the developer workflow for changing the formal package;
 - the name of the container with the demo database (in the commands below — `my-pg`).
 
-1. The administrator deploys a fresh `knowledge_layer_demo` following the [installation instructions](../README.md#more-information). `install_demo.sql` creates synthetic data, schema snapshots, and a ready-made formal Skill `material-receipts@1` with a binding to `draft_author.warehouse_receipts`. If the provider requires a key, use the [API key configuration for DBeaver or psql](security_model.md#secrets-ir01).
-2. Connect in DBeaver or psql as `knowledge_author`. Below, `knowledge_demo` is used, which creates the release `configure_demo_model.sql`. If you are working on an existing test stand `knowledge_layer`, substitute its working profile, for example `knowledge_demo_flash_next`.
-3. Execute the blocks in order in a single SQL session. Before execution, replace `<DIALOG_UUID>`, `<DOCUMENT_UUID>`, `<SKILL_DRAFT_UUID>`, `<PROPOSAL_UUID>`, `<DRAFT_ID>`, and `<VIEW_DRAFT_ID>` with values from previous responses. The SQL is identical for DBeaver and psql. For long text, open the value in the DBeaver **Value** panel or enable `\pset format wrapped` in psql. In psql, you can avoid copying values manually — save them to variables using `\gset`:
+1. As the demo administrator, create a fresh database and run [install_demo.sql](../examples/release/install_demo.sql) and [configure_demo_model.sql](../examples/release/configure_demo_model.sql). The demo installs the synthetic data, catalog snapshots, and the binding to `material-receipts@1`. For an authenticated endpoint, [configure the API key](security_model.md#secrets-ir01) for `knowledge_author`.
 
-```sql
-SELECT ai.create_conversation('Закрытие месяца на складе') AS conversation_id \gset
-SELECT ai.chat_text(:'conversation_id'::uuid, 'First message.');
-```
-
-4. Check the environment before the first call to the model:
+2. In the administrator session, check local setup and grant the missing read privilege for the usage journal in the release demo. The journal's `INSERT … RETURNING id` uses that privilege.
 
 ```sql
 SELECT * FROM ai.check_environment();
+GRANT SELECT ON ai.llm_usage TO knowledge_author;
 ```
 
-Expected result: five rows; for `http_available`, `http_installed`, `model_profiles`, and `catalog_snapshots` — `ok = true`. `embedding_profile` may be `false` — in that case, documentation search works as standard full-text search, and the case is not broken.
+The first four checks should return `ok = true`. `embedding_profile` may be false. In that case, documentation search uses full-text search. The demo author does not have EXECUTE on `ai.check_environment(boolean)`.
+
+3. Open a session as `knowledge_author` in DBeaver or psql. Run SQL blocks as that role unless a step names the administrator or verifier. Replace placeholders with values returned by earlier steps. In DBeaver, copy those values from the results pane. In psql, `\gset` stores a one-row result in variables.
 
 ```sql
 SET ai.model_profile = 'knowledge_demo';
@@ -72,7 +64,7 @@ FROM ai.llm(NULL, 'Reply with one word: ready.');
 **Step 2. Initiate a dialogue for the task.** The first call returns a UUID. Copy it and use it for all turns in the case.
 
 ```sql
-SELECT ai.create_conversation('Закрытие месяца на складе') AS conversation_id;
+SELECT ai.create_conversation('Warehouse month-end close') AS conversation_id;
 
 SELECT ai.chat_text('<DIALOG_UUID>'::uuid,
     'The warehouse manager wants to know how much material arrived during the month and which receipts are still drafts. Which tables and fields are available? What should we clarify with the warehouse manager before writing SQL?');
@@ -100,13 +92,13 @@ Expected result:
 | receipt | draft | 1 |
 | receipt | posted | 3 |
 
-Obtain clarification from the business user:
+Confirm the reporting rules with the warehouse manager.
 
-> “Official receipt is the sum of kilograms from posted receipts for a single warehouse. Drafts are not included in the sum; they require a separate list and counter. The period start is included, the end is excluded. If there are no receipts, the result must be zero. The warehouse and both dates are passed when calling the function. For any argument `NULL`, the result must be `NULL`.”
+> **Warehouse Manager:** “Show kilograms for each warehouse separately. Only count posted receipts in the total. Give me a separate list and count for drafts. For March, include receipts dated March 1 through March 31. Anything dated April 1 goes into the next report. If nothing came in that month, show zero.”
 
-These answers are the future decisions for the formal contract. Do not invent the measure, filter, or boundaries yourself: `prepare_*` will stop an ambiguous request, and this is intentionally visible in scenario 3.
+**Developer specification.** The function takes a warehouse ID and two dates. Pass `2026-03-01` and `2026-04-01` for March. Include the start date, exclude the end date, and filter for operations of type `receipt` with status `posted`. When all inputs are present and no rows match, return `0`. When any input is `NULL`, return `NULL`. This distinguishes a missing input from zero receipts for a valid period.
 
-**Checkpoint:** you have the dialogue UUID and explicit rules from the owner: measure (kg), filter (`receipt / posted`), boundaries `[начало, конец)`, empty set → 0, `NULL` on input → `NULL`.
+**Checkpoint.** Keep the conversation UUID, the agreed reporting rules, and the function specification. In scenario 3, check the rules against `material-receipts@1`.
 
 ## 2. Upload the methodology and use it in a dialogue and Skill
 
@@ -196,7 +188,7 @@ The document is available for search, the simple Skill is available for reusing 
 
 Why this step: the managed target does not accept SQL on faith. The generator prepares a draft, the trusted executor cross-checks it against the pinned package, and only the current `PASS` enables application.
 
-**Step 1. Ensure that an ambiguous request does not turn into SQL.** Send the original phrase from your manager to generation, where drafts are not separated from incoming goods.
+**Step 1. Check what happens when the request conflicts with the rule.** In a test prompt, ask the generator to include drafts in the official total. This conflicts with the rule the warehouse manager confirmed.
 
 ```sql
 SELECT ai.prepare_func_text('draft_author.warehouse_receipts',
@@ -220,18 +212,20 @@ Expected result: the wrapper prints `Draft <id> prepared for draft_author.wareho
 SELECT ai.check_draft_text('<DRAFT_ID>'::bigint);
 ```
 
-Expect `awaiting trusted evidence`. Statuses `check_draft_text`: `not configured` (no binding), `awaiting trusted evidence` (verification not started), `stale draft or Skill` (DDL or binding changed — draft cannot be applied), `invalid PASS evidence` (evidence does not cover all checks) or the verdict itself. Before launching the verifier, ensure the schema does not diverge from the snapshot, otherwise the check will receive `INCONCLUSIVE`:
+Expect `awaiting trusted evidence`. Statuses `check_draft_text`: `not configured` (no binding), `awaiting trusted evidence` (verification not started), `stale draft or Skill` (DDL or binding changed — draft cannot be applied), `invalid PASS evidence` (evidence does not cover all checks) or the verdict itself.
+
+Ask the administrator to compare the live schema with the catalog snapshot. Proceed when the result contains `"status": "ok"` and `"drift": false`:
 
 ```sql
 SELECT jsonb_pretty(ai.catalog_drift('material'));
 ```
 
-An empty/"no drift" result means you can proceed with verification. If there is a divergence, ask the administrator to update the snapshot (`SELECT ai.init_catalog('material');`) and repeat.
+Proceed when the result contains `"status": "ok"` and `"drift": false`. If the snapshot has drifted or is missing, have the administrator refresh it with `SELECT ai.init_catalog('material');` using the configured model profile.
 
 **Step 4. Pass this ID to the trusted verifier.** It runs the command **from the original repository** and specifies the container and database where the draft is stored. Replace `my-pg` and `knowledge_layer_demo` if your connection is named differently.
 
 ```powershell
-$draftId = Read-Host 'ID черновика'
+$draftId = Read-Host 'Draft ID'
 python -B scripts/unified_verify.py --container my-pg --database knowledge_layer_demo --draft $draftId
 ```
 
@@ -288,9 +282,9 @@ Expected result: `prepare_view_text` prints `Draft <id> prepared for draft_autho
 
 **Checkpoint:** the view is created, the draft list and counter match the source data (one row, `draft_count = 1`).
 
-## 5. Pass the result to the owner: provenance and additional checks
+## 5. Share the report and keep the verification record
 
-Why this step: the owner must see who created the object and from which context, and have the ability to re-verify it without an LLM. Publication leaves a verifiable trail.
+Show the warehouse manager the total in kilograms and the list of drafts. Give the team maintaining the report the function SQL, the rule version, and the independent verification result. Run the following provenance queries as the demo administrator. Then return to the author session for Review and optimization.
 
 ```sql
 SELECT generation_id, created_at, signature, applied_skills, review
@@ -300,12 +294,12 @@ SELECT candidate_sql, provenance
 FROM ai.export_draft('<DRAFT_ID>'::bigint);
 ```
 
-Expected result: `explain_generation` returns the latest generation by the full function signature or by the `схема.имя` view — with applied Skills (`material-receipts@1`) and review. `export_draft` outputs the exact SQL and origin (profile, model, prompt and snapshot fingerprints, applied Skills). The logging side of model calls is in `ai.llm_usage`.
+Expected result: `explain_generation` returns the latest generation by the full function signature or by the `schema.name` view — with applied Skills (`material-receipts@1`) and review. `export_draft` outputs the exact SQL and origin (profile, model, prompt and snapshot fingerprints, applied Skills). The logging side of model calls is in `ai.llm_usage`.
 
 Additionally, after publication, ask the model to explain the function and evaluate the plan. The review may suggest a change; it can only be applied as a new draft with verification (steps 2–4 of scenario 3).
 
 ```sql
-SELECT ai.review_function_text('draft_author.warehouse_receipts(integer,date,date)');
+SELECT ai.review_function_text('draft_author.warehouse_receipts(integer,date,date)'::regprocedure);
 
 BEGIN READ ONLY;
 SELECT ai.optimize_query_text(
@@ -319,14 +313,14 @@ Expected result: `review_function_text` prints the LLM review verdict and a sepa
 
 ## 6. When a Rule Changes: A New Version of the Formal Skill
 
-A month later, the warehouse manager says: “I want official receipts for **all** receipt statuses.” This is a change to the formal decision (`status` in `material-receipts`) — just like “including drafts” from step 1 of scenario 3. The procedure is not to “tweak the function,” but to release a new version of the contract:
+The warehouse manager changes the rule: “Starting next month, count every receipt in the total, including the ones still in draft.” For the developer, this changes the `status` rule in `material-receipts`. Publish a new contract version before changing the function.
 
-1. Prepare the JSON for the new version using `material-receipts@1` as a template (full declarations are in [`examples/unified_skills/skills.sql`](../examples/unified_skills/skills.sql)): update `unified.facts` (the agreed decision value + source), preserve all mandatory decisions, and specify a new verification package with the current SHA-256 covering the changed decision. Publish via a trusted operation: `SELECT ai.publish_skill(<полный JSON>::jsonb, 2);`. The publication area rejects multiple confirmed values for a single decision. If you performed the additional step 4 of scenario 2, version 2 is already occupied by a knowledge proposal — publish the next free version (for example, 3) and bind to it in step 2.
-2. Update the binding to the new version:
+1. Prepare the JSON for the new version using `material-receipts@1` as a template (full declarations are in [`examples/unified_skills/skills.sql`](../examples/unified_skills/skills.sql)): update `unified.facts` (the agreed decision value + source), preserve all mandatory decisions, and specify a new verification package with the current SHA-256 covering the changed decision. Publish via a trusted operation: `SELECT ai.publish_skill(<FULL_JSON>::jsonb, <NEW_VERSION>);`. The publication area rejects multiple confirmed values for a single decision. If you performed the additional step 4 of scenario 2, version 2 is already occupied by a knowledge proposal — publish the next free version (for example, 3) and bind to it in step 2.
+2. As the administrator, update the binding to the version you published. Replace `<NEW_VERSION>` with that number.
 
 ```sql
 UPDATE ai.skill_binding
-SET skill_version = 2
+SET skill_version = <NEW_VERSION>
 WHERE target_schema = 'draft_author'
   AND target_function = 'warehouse_receipts'
   AND skill_name = 'material-receipts';
@@ -341,9 +335,11 @@ Regression is visible without an LLM. If, on a database copy, the function defin
 python -B scripts/unified_verify.py --container my-pg --database knowledge_layer_demo --function 'draft_author.warehouse_receipts(integer,date,date)'
 ```
 
-A function without the `status = 'posted'` filter yields `FAIL` for property P4b with the expected and actual values; after fixing, repeat the same command. `UNSUPPORTED` — object admission denial, `ERROR` — preparation or execution failure, `INCONCLUSIVE` — most often a catalog mismatch with the snapshot (update `init_catalog`).
+With the version 1 contract active, a function without the `status = 'posted'` filter yields `FAIL` for property P4b with the expected and actual values; after fixing, repeat the same command. `UNSUPPORTED` — object admission denial, `ERROR` — preparation or execution failure, `INCONCLUSIVE` — most often a catalog mismatch with the snapshot (update `init_catalog`).
 
 ## 7. Extract structured data from invoices
+
+> **Warehouse Manager:** “The supplier sends invoices as plain text. Show me the material, quantity, and unit on each line. Then give me totals by material and unit.”
 
 Follow the [standalone public invoice demo](../examples/structured_query/README.md) in a separate database.
 
@@ -351,6 +347,7 @@ Follow the [standalone public invoice demo](../examples/structured_query/README.
 
 | Observation | Action |
 | --- | --- |
+| `42501` on `ai.check_environment()` | Run local diagnostics in the demo administrator session. Use `ai.llm` to check the author connection. |
 | `401` / `404` from API | key, route `/v1/chat/completions` and model ID; verify with actual `ai.llm` ([guide, 8.1](developer_guide.md#81-common-observations)) |
 | `finish_reason = length` | raise `max_tokens` of the profile; for thinking models, reasoning tokens may count toward the limit |
 | `Access denied to authenticated model profile` | roles require SQL API permissions and profile permission (`ai.set_model_profile_roles`) |
@@ -365,7 +362,7 @@ Follow the [standalone public invoice demo](../examples/structured_query/README.
 | `Each selected artifact must have searchable excerpts` | the document is not indexed — perform `ai.index_artifact` or `ai.process_artifact` |
 | `Specify the base version of the existing Skill` | for an existing Skill, specify an explicit `p_base_version` |
 | `Conversation has no user messages` | the dialogue contains no user turns without user materials — add a prompt |
-| Transport connection failed (08006) | the model endpoint is unavailable from the PostgreSQL server; check `ai_fdw.diagnostics('<сервер>')`, there is no hidden fallback |
+| Transport connection failed (08006) | the model endpoint is unavailable from the PostgreSQL server; check `ai_fdw.diagnostics('<SERVER>')`, there is no hidden fallback |
 | Result schema mismatch | for `ai.llm_query`, align `schema jsonb` and the column definition list `AS t(...)` |
 | Row references unknown document_id | the model returned `document_id` outside the requested set — the engine rejects the row |
 
@@ -373,4 +370,4 @@ The complete message reference is in [section 8 of the guide](developer_guide.md
 
 ---
 
-**Case summary.** The warehouse manager is shown two results for warehouse 1 in March on a fresh demo: **22 kg of official receipts** (function `draft_author.warehouse_receipts` with evidence `PASS`) and **one receipt in drafts** (view `draft_author.draft_receipts_demo`). The rules reside in `ai.skill`, the SQL text and provenance are in `ai.generation_draft` and `ai.export_draft`, the methodology is in the Knowledge Layer search, and the working procedure is in `warehouse-month-end-notes@1`. Scenario 7 adds an adjacent route: items from text invoices are extracted via Structured Query (cursor / `ai.llm_query` / external table with Skill), while PostgreSQL performs the aggregation. The model's response is not the source of truth for either the number or the rule; for extracted data, structural validation of JSON and types also does not prove their factual completeness.
+**Case summary.** The March report for warehouse 1 shows 22 kg of posted receipts and one draft. The maintenance team gets the function SQL, the rule version, and the `PASS` record. In the invoice scenario, compare the extracted items with the original documents even when type validation passes.

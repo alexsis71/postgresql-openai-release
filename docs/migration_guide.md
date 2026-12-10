@@ -3,7 +3,7 @@
 ## New installations
 
 1. Build and install `ai_fdw.so` using `make -C c` and `make -C c install`. The build requires libcurl development files and PostgreSQL server headers. Without the library, `CREATE EXTENSION ai_fdw` fails before any network request.
-2. Run `CREATE EXTENSION ai_fdw CASCADE;` and then `CREATE EXTENSION postgresql_openai;`. The installed versions are ai_fdw 0.2.0 and postgresql_openai 0.4.6.
+2. Run `CREATE EXTENSION ai_fdw CASCADE;` and then `CREATE EXTENSION postgresql_openai;`. The installed versions are ai_fdw 0.2.0 and postgresql_openai 0.4.7.
 3. Register profiles with `ai.register_model_profile`, which creates the foreign server. When an authenticated profile is attached, its secret is bound to the server and its original `allowed_roles` is carried over.
 
 ## Upgrading ai_fdw from 0.1.0 to 0.2.0
@@ -21,6 +21,13 @@ Migration retains each secret's original role restrictions when the binding can 
 If a secret is referenced by multiple servers or by none, the migration clears the allowlist. An empty allowlist denies use until an administrator explicitly assigns roles and binds the secret to the intended server. As an administrator, use `ai_fdw.set_secret` to set the key and its allowed roles and `ai_fdw.bind_secret` to bind it to the desired server. Pass the key as a bound parameter.
 
 After rebinding, an allowed role can call the API. A role outside the list, another server, or a changed endpoint still produces a denial.
+
+## Upgrading from 0.4.6 to 0.4.7
+
+Install the files from the 0.4.7 SQL package and run
+`ALTER EXTENSION postgresql_openai UPDATE TO '0.4.7';`. Keep the compatible
+ai_fdw 0.2.0 library. Existing profiles keep their original request options.
+[Reasoning by model profile](reasoning.md)
 
 ## Upgrading from 0.4.5 to 0.4.6
 

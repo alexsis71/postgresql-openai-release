@@ -2,15 +2,15 @@
 
 [По-русски](ru/compatibility.md)
 
-The source checkout builds and installs postgresql_openai **0.4.6** and ai_fdw **0.2.0** with the corresponding server headers. These observations apply to Debian 13 on Linux x86-64.
+The source checkout builds and installs postgresql_openai **0.4.7** and ai_fdw **0.2.0** with the corresponding server headers. These observations apply to Debian 13 on Linux x86-64.
 
-| PostgreSQL | Server package | Native source installation | Published v0.4.6 assets |
+| PostgreSQL | Server package | Native source installation | v0.4.7 artifacts |
 |---|---|---|---|
-| 17.12 | `17.12-1.pgdg13+1` | Built and installed | Docker build context for 17 and SQL upgrade bundle |
-| 18.7 | `18.7-1.pgdg13+5` | Built and installed | No PostgreSQL 18 binary bundle |
-| 19.0 | `19.0-2.pgdg13+1` | Built and installed | No PostgreSQL 19 binary bundle |
+| 17.12 | `17.12-1.pgdg13+1` | Built and installed | Docker build context and SQL upgrade bundle |
+| 18.7 | `18.7-1.pgdg13+5` | Built and installed | Docker build context |
+| 19.0 | `19.0-2.pgdg13+1` | Built and installed | Docker build context |
 
-PostgreSQL 19.0 is a stable upstream release. Builds on 18 and 19 require the compatibility changes in this checkout. The table covers the versions and platform listed. See the [PostgreSQL 19.0 release notes](https://www.postgresql.org/docs/release/19.0/) and [published extension assets](https://github.com/alexsis71/postgresql-openai-release/releases/tag/v0.4.6).
+PostgreSQL 19.0 is a stable upstream release. Builds on 18 and 19 require the compatibility changes in this checkout. The table covers the versions and platform listed. See the [PostgreSQL 19.0 release notes](https://www.postgresql.org/docs/release/19.0/) and [published extension assets](https://github.com/alexsis71/postgresql-openai-release/releases/tag/v0.4.7).
 
 ## Docker and CI
 

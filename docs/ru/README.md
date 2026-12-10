@@ -8,7 +8,7 @@
 
 Расширения `postgresql_openai` и `ai_fdw` позволяют использовать языковые модели непосредственно внутри PostgreSQL для разработки SQL и работы с данными. Проект объединяет предметные знания, переиспользуемые Skills, генерацию и проверку SQL, извлечение типизированных строк из документов и штатные механизмы управления доступом.
 
-Текущая версия: **postgresql_openai 0.4.6 / ai_fdw 0.2.0**. Проверенные сборки из исходников и опубликованные пакеты перечислены в [матрице совместимости](compatibility.md).
+Текущая версия: **postgresql_openai 0.4.7 / ai_fdw 0.2.0**. Проверенные сборки из исходников и опубликованные пакеты перечислены в [матрице совместимости](compatibility.md).
 
 ## От документов к таблицам
 
@@ -113,24 +113,24 @@ SELECT extname, extversion FROM pg_extension
 WHERE extname IN ('ai_fdw', 'postgresql_openai') ORDER BY extname;
 ```
 
-Ожидаемые версии — ai_fdw 0.2.0 и postgresql_openai 0.4.6.
+Ожидаемые версии — ai_fdw 0.2.0 и postgresql_openai 0.4.7.
 
 ## Docker
 
-Соберите образ из корня репозитория. По умолчанию используется PostgreSQL 17 на Debian. Параметр `--build-arg POSTGRES_IMAGE=...` позволяет выбрать образ PostgreSQL на Debian trixie и собрать библиотеку для его основной версии. Исходный Docker-архив 0.4.6 содержит контекст для PostgreSQL 17. Для PostgreSQL 18 и 19 том монтируется в `/var/lib/postgresql`. Ниже указана точка монтирования для PostgreSQL 17.
+Соберите образ из корня репозитория. По умолчанию используется PostgreSQL 17 на Debian. Параметр `--build-arg POSTGRES_IMAGE=...` позволяет выбрать образ PostgreSQL на Debian trixie и собрать библиотеку для его основной версии. Для PostgreSQL 18 и 19 том монтируется в `/var/lib/postgresql`. Ниже указана точка монтирования для PostgreSQL 17.
 
 ```sh
-docker build -t postgresql-openai:0.4.6 .
+docker build -t postgresql-openai:0.4.7 .
 docker run -d --name postgresql-openai \
   --env POSTGRES_DB=ai_demo \
   --env POSTGRES_PASSWORD_FILE=/run/secrets/postgres_password \
   --mount type=bind,source=/absolute/path/to/postgres_password,target=/run/secrets/postgres_password,readonly \
   --mount source=postgresql-openai-data,target=/var/lib/postgresql/data \
-  -p 127.0.0.1:5432:5432 postgresql-openai:0.4.6
+  -p 127.0.0.1:5432:5432 postgresql-openai:0.4.7
 docker exec postgresql-openai psql -U postgres -d ai_demo -c '\dx'
 ```
 
-Укажите абсолютный путь к подготовленному файлу пароля. При первом запуске с пустым томом образ создаёт ai_fdw 0.2.0 и postgresql_openai 0.4.6 в базе POSTGRES_DB. Для существующего тома примените SQL-обновления из следующего раздела. [Инициализация официального образа PostgreSQL](https://github.com/docker-library/docs/blob/master/postgres/README.md#initialization-scripts)
+Укажите абсолютный путь к подготовленному файлу пароля. При первом запуске с пустым томом образ создаёт ai_fdw 0.2.0 и postgresql_openai 0.4.7 в базе POSTGRES_DB. Для существующего тома примените SQL-обновления из следующего раздела. [Инициализация официального образа PostgreSQL](https://github.com/docker-library/docs/blob/master/postgres/README.md#initialization-scripts)
 
 
 ## Обновление
@@ -139,10 +139,10 @@ docker exec postgresql-openai psql -U postgres -d ai_demo -c '\dx'
 
 ```sql
 ALTER EXTENSION ai_fdw UPDATE TO '0.2.0';
-ALTER EXTENSION postgresql_openai UPDATE TO '0.4.6';
+ALTER EXTENSION postgresql_openai UPDATE TO '0.4.7';
 ```
 
-SQL-пакет поддерживает прямое обновление с 0.4.5. В Docker-архив также входят прежние маршруты обновления с 0.2.13, 0.2.14, 0.4.2 и 0.4.4 через 0.4.5. Профили без сервера привязываются во время миграции. Неоднозначные привязки секретов требуют явной настройки администратором. [Руководство по миграции](migration_guide.md)
+SQL-пакет поддерживает прямое обновление с 0.4.6. В Docker-архив также входят прежние маршруты обновления с 0.2.13, 0.2.14, 0.4.2 и 0.4.4 через 0.4.5 и 0.4.6. Профили без сервера привязываются во время миграции. Неоднозначные привязки секретов требуют явной настройки администратором. [Руководство по миграции](migration_guide.md)
 
 ## Дальше
 
@@ -151,6 +151,7 @@ SQL-пакет поддерживает прямое обновление с 0.4
 - [Structured Query](structured_query.md)
 - [Модель безопасности](security_model.md)
 - [Режим READ ONLY](read_only.md)
+- [Управление reasoning по профилям в 0.4.7](reasoning.md)
 - Демо на отдельной БД: запустите [install_demo.sql](../../examples/release/install_demo.sql), затем [check_demo.sql](../../examples/release/check_demo.sql). Подключение модели настраивает [configure_demo_model.sql](../../examples/release/configure_demo_model.sql).
 - [Примечания к выпуску](release_notes.md)
 

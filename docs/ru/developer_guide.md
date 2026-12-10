@@ -1,10 +1,10 @@
-# Инструкция разработчика — postgresql_openai 0.4.6
+# Инструкция разработчика — postgresql_openai 0.4.7
 
 [English](../developer_guide.md)
 
 Из публичного репозитория доступны [демо накладных](../../examples/structured_query/README.ru.md) и [проверка складских поступлений](../../examples/unified_skills/checks/README.ru.md).
 
-Руководство для разработчика: как установить расширение, подключить модель, загрузить документы, выпустить Skill, безопасно создавать SQL-объекты и извлекать структурированные данные из документов. Все сигнатуры сверены с `sql/install_*.sql` версии 0.4.6. Начиная с 0.3.x все обращения к внешним API моделей идут через единый транспорт `ai_fdw` 0.2.0 (FOREIGN SERVER + USER MAPPING); прямые HTTP-вызовы из `postgresql_openai` удалены. HTTP-егресс выполняет контролируемый libcurl-путь в `ai_fdw.so` (редиректы отклоняются), поэтому **`ai_fdw.so` обязателен для транспорта**.
+Руководство для разработчика: как установить расширение, подключить модель, загрузить документы, выпустить Skill, безопасно создавать SQL-объекты и извлекать структурированные данные из документов. Все сигнатуры сверены с `sql/install_*.sql` версии 0.4.7. Начиная с 0.3.x все обращения к внешним API моделей идут через единый транспорт `ai_fdw` 0.2.0 (FOREIGN SERVER + USER MAPPING); прямые HTTP-вызовы из `postgresql_openai` удалены. HTTP-егресс выполняет контролируемый libcurl-путь в `ai_fdw.so` (редиректы отклоняются), поэтому **`ai_fdw.so` обязателен для транспорта**.
 
 Смежные документы: [архитектура интеграции](structured_query.md) · [установка релиза](README.md) · [Knowledge Layer](README.md#дальше) · [Unified Skills](../../examples/unified_skills/skills.sql) · [работа в psql и DBeaver](developer_guide_case_study.md).
 
@@ -90,7 +90,7 @@ SELECT extname, extversion FROM pg_extension
 WHERE extname IN ('ai_fdw', 'postgresql_openai') ORDER BY extname;
 ```
 
-Ожидаемый результат: `ai_fdw 0.2.0` и `postgresql_openai 0.4.6`. Обновление существующей установки — `ALTER EXTENSION postgresql_openai UPDATE TO '0.4.6';` (сначала резервная копия); профили без `server_name` автоматически прикрепляются к FOREIGN SERVER. Подробности — в [инструкции установки](README.md) и [руководстве по миграции](migration_guide.md). **Соберите и установите `ai_fdw.so`** (`make -C c && make -C c install`, PGXS + libcurl-dev) до `CREATE EXTENSION ai_fdw`: HTTP-транспорт и FDW Handler живут в этой библиотеке; без неё установка ai_fdw завершается отказом до выхода в сеть.
+Ожидаемый результат: `ai_fdw 0.2.0` и `postgresql_openai 0.4.7`. Обновление существующей установки — `ALTER EXTENSION postgresql_openai UPDATE TO '0.4.7';` (сначала резервная копия); профили без `server_name` автоматически прикрепляются к FOREIGN SERVER. Подробности — в [инструкции установки](README.md) и [руководстве по миграции](migration_guide.md). **Соберите и установите `ai_fdw.so`** (`make -C c && make -C c install`, PGXS + libcurl-dev) до `CREATE EXTENSION ai_fdw`: HTTP-транспорт и FDW Handler живут в этой библиотеке; без неё установка ai_fdw завершается отказом до выхода в сеть.
 
 **Шаг 2. Разверните демонстрационную базу** (из корня релизного репозитория):
 
@@ -110,13 +110,16 @@ psql -d knowledge_layer_demo -v model_base_url="http://MODEL_HOST:8000/v1" -v mo
 
 Скрипт регистрирует профиль `knowledge_demo` и включает для него `knowledge_text` (доступ к пользовательским материалам). Для HTTPS-провайдера с ключом см. сценарий 7.1. Задайте пароль роли `knowledge_author` командой `\password knowledge_author` в psql, если подключаетесь по паролю.
 
-**Шаг 4. Проверьте окружение:**
+**Шаг 4. Проверьте окружение от имени администратора демо-базы** после настройки профиля.
 
 ```sql
 SELECT * FROM ai.check_environment();
+GRANT SELECT ON ai.llm_usage TO knowledge_author;
 ```
 
 Ожидаемый результат: пять строк (`http_available`, `http_installed`, `model_profiles`, `catalog_snapshots`, `embedding_profile`) с `ok = true` у первых четырёх. `embedding_profile` может быть `false` — тогда гибридный поиск документации работает как обычный полнотекстовый.
+
+В релизном демо разрешение на чтение журнала нужно для `INSERT … RETURNING id`. У роли `knowledge_author` нет права EXECUTE на `ai.check_environment(boolean)`. Для проверки рабочего подключения перейдите к шагу 5.
 
 **Шаг 5. Сделайте первый вызов** в сессии `knowledge_author`:
 
@@ -193,6 +196,12 @@ SELECT answer, model, finish_reason FROM ai.llm(NULL, 'Ответь одним �
 | `ai.catalog_include_extensions` | включать ли расширения в снимок каталога (по умолчанию `off`) |
 | `ai.enable_thinking` | задаёт `chat_template_kwargs.enable_thinking` с приоритетом над значением профиля |
 | `ai.reasoning_effort` | задаёт одноимённое поле верхнего уровня. Специфичные для модели параметры, например Hy4 Flash `no_think`, задаются в `request_options` профиля |
+
+С версии 0.4.7 для профилей с картой режимов `ai.set_reasoning(profile, mode)`
+задаёт режим на текущую транзакцию, а `ai.set_model_profile_reasoning(profile, mode)`
+сохраняет режим по умолчанию. Обе функции принимают имя из `ai.model_profile.profile`.
+Прежние настройки применяются к профилям без карты.
+[Настройка и примеры для Qwen и Hy4](reasoning.md)
 
 Тайм-аут завершения запроса хранится в `ai.model_profile.timeout_ms`. Тайм-аут соединения задаёт транспорт.
 
@@ -306,7 +315,7 @@ SELECT answer, model, finish_reason FROM ai.llm(NULL, 'Ответь одним �
 ai.check_environment(p_network boolean DEFAULT false)
     RETURNS TABLE(check_name text, ok boolean, detail text)
 ```
-Проверки: `http_available`, `http_installed`, `model_profiles`, `catalog_snapshots`, `embedding_profile`. С `p_network => true` функция делает GET к `/models` каждого профиля и к эндпоинту эмбеддингов. Для этих проб любой ответ 200–499 (включая `401` и `404`) означает, что HTTP-узел отвечает. Для проверки ключа и модели выполните реальный вызов `ai.llm` или `ai.chat`.
+Проверки: `http_available`, `http_installed`, `model_profiles`, `catalog_snapshots`, `embedding_profile`. С `p_network => true` функция делает GET к `/models` через серверы профилей, включая профиль эмбеддингов. Результат сетевой проверки берётся из `ai_fdw.diagnostics`. HTTP-ошибки, включая `401` и `404`, означают неуспешную проверку. Для проверки ключа и модели выполните реальный вызов `ai.llm` или `ai.chat`.
 
 ```sql
 ai.register_model_profile(p_base_url text, p_profile text DEFAULT NULL) RETURNS text
@@ -584,7 +593,7 @@ SELECT draft_id, ddl, assumptions, review FROM ai.prepare_func(
 
 ```powershell
 $draftId = Read-Host 'ID черновика'
-python -B scripts/unified_verify.py --container my-pg --database knowledge_layer --draft $draftId
+python -B scripts/unified_verify.py --container my-pg --database knowledge_layer_demo --draft $draftId
 ```
 
 Ожидаемый результат: JSON с вердиктом и результатом каждого свойства; при `PASS` свидетельство записано в `ai.skill_verification`. Вердикты: `PASS` (все выполненные проверки), `FAIL` (ожидаемое/фактическое значение), `INCONCLUSIVE` (например расхождение каталога со снимком — обновите `init_catalog` и повторите), `UNSUPPORTED` (отказ допуска), `ERROR` (сбой подготовки/исполнения).
@@ -594,6 +603,11 @@ python -B scripts/unified_verify.py --container my-pg --database knowledge_layer
 ```sql
 SELECT ai.check_draft_text(CAST(:draft_id AS bigint));
 SELECT * FROM ai.apply_draft(CAST(:draft_id AS bigint));
+```
+
+После применения черновика выполните запрос провенанса в сессии администратора:
+
+```sql
 SELECT * FROM ai.explain_generation('draft_author.warehouse_receipts(integer,date,date)');
 ```
 
@@ -768,8 +782,8 @@ SELECT ai.publish_skill(
 **S4/S5. Проверка существующего объекта** (LLM не требуется):
 
 ```powershell
-python scripts/unified_verify.py --container my-pg --function 'draft_author.warehouse_receipts(integer,date,date)'
-python scripts/unified_verify.py --container my-pg --view 'draft_author.completed_by_type'
+python scripts/unified_verify.py --container my-pg --database knowledge_layer_demo --function 'draft_author.warehouse_receipts(integer,date,date)'
+python scripts/unified_verify.py --container my-pg --database knowledge_layer_demo --view 'draft_author.completed_by_type'
 ```
 
 **Использование в диалоге и генерации.** В `chat` и `llm` можно передать `p_skills => ARRAY['material-receipts@1']`. `prepare_*` использует привязку цели из `ai.skill_binding`. `draft_skill_from_artifacts` получает имя Skill и при дополнении существующего Skill — явный `p_base_version`.
