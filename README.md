@@ -90,7 +90,7 @@ The [warehouse case study](docs/developer_guide_case_study.md) covers the Knowle
 
 - Extraction is model-dependent; valid types and source document IDs do not guarantee accurate or complete extraction, or exact grounding in a source excerpt.
 - Results are materialized per Foreign Scan node. Separate nodes, including a self-join, can generate independent calls and different results. Explicit materialization can help reuse a result.
-- Structured Query requires a read-write transaction. Since 0.4.6 it rejects read-only extraction before contacting the model; plain EXPLAIN and eligible read-only operations remain available.
+- Structured Query requires a read-write transaction. Since 0.4.6 it returns SQLSTATE `25006` for read-only extraction before contacting the model. Plain EXPLAIN and eligible read-only operations remain available.
 - External requests cannot be rolled back. The transactional journal is not an independent audit of every external call.
 - The typed function requires both a JSON schema and a matching SQL column definition list. A mismatch between them can be detected after a model call.
 - Managed SQL requires current independent verification evidence. The public verification package covers the warehouse receipts function.
