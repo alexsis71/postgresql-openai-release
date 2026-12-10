@@ -1,0 +1,32 @@
+name: PostgreSQL compatibility
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  public-smoke:
+    name: PostgreSQL ${{ matrix.major }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - major: 17
+            image: postgres:17-trixie@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+          - major: 18
+            image: postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+          - major: 19
+            image: postgres:19.0-trixie@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build against the server's own PGXS
+        run: docker build --build-arg "POSTGRES_IMAGE=${{ matrix.image }}" -t public-smoke .
+      - name: Check SQL, FDW, HTTP counts and access boundaries
+        run: python3 -B examples/structured_query/check_mock.py public-smoke
