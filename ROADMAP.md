@@ -4,7 +4,7 @@ This is a direction of work, not a release schedule or a commitment to implement
 
 ## Current baseline
 
-`postgresql_openai` 0.4.6 and `ai_fdw` 0.2.0: unified transport, PostgreSQL-native access controls, knowledge and Skills, controlled SQL generation, and Structured Query through a cursor, typed function and semantic foreign tables. PostgreSQL 17.12 is validated.
+`postgresql_openai` 0.4.6 and `ai_fdw` 0.2.0 provide unified transport, PostgreSQL-native access controls, knowledge and Skills, controlled SQL generation, and Structured Query through a cursor, typed function and semantic foreign tables. See the [compatibility matrix](docs/compatibility.md) and [public warehouse verification package](examples/unified_skills/checks/README.md).
 
 ## Near term
 

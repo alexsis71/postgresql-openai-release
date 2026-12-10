@@ -2,7 +2,7 @@
 
 [English](../developer_guide.md)
 
-Команды SQL одинаковы в обеих версиях. Примеры накладных в `demo/` и скрипты доверенной проверки в `scripts/` находятся в исходном репозитории.
+Из публичного репозитория доступны [демо накладных](../../examples/structured_query/README.ru.md) и [проверка складских поступлений](../../examples/unified_skills/checks/README.ru.md).
 
 Руководство для разработчика: как установить расширение, подключить модель, загрузить документы, выпустить Skill, безопасно создавать SQL-объекты и извлекать структурированные данные из документов. Все сигнатуры сверены с `sql/install_*.sql` версии 0.4.6. Начиная с 0.3.x все обращения к внешним API моделей идут через единый транспорт `ai_fdw` 0.2.0 (FOREIGN SERVER + USER MAPPING); прямые HTTP-вызовы из `postgresql_openai` удалены. HTTP-егресс выполняет контролируемый libcurl-путь в `ai_fdw.so` (редиректы отклоняются), поэтому **`ai_fdw.so` обязателен для транспорта**.
 
@@ -14,7 +14,7 @@
 
 ## 1. Что делает расширение
 
-`postgresql_openai` — расширение PostgreSQL 17. Оно даёт SQL-доступ к OpenAI-совместимому API и надстраивает над ним контур семантических контрактов. Проще говоря: модель отвечает и генерирует SQL внутри базы, а правила предметной области и независимая проверка ограничивают, что можно применить. Начиная с 0.4.x расширение также извлекает структурированные данные из неструктурированных документов: модель интерпретирует поручение, а PostgreSQL типизирует, вычисляет и независимо проверяет результат.
+`postgresql_openai` — расширение PostgreSQL. См. [проверенные версии](compatibility.md). Оно даёт SQL-доступ к OpenAI-совместимому API и надстраивает над ним контур семантических контрактов. Проще говоря: модель отвечает и генерирует SQL внутри базы, а правила предметной области и независимая проверка ограничивают, что можно применить. Начиная с 0.4.x расширение также извлекает структурированные данные из неструктурированных документов: модель интерпретирует поручение, а PostgreSQL типизирует, вычисляет и независимо проверяет результат.
 
 Возможности:
 
@@ -268,7 +268,7 @@ SELECT answer, model, finish_reason FROM ai.llm(NULL, 'Ответь одним �
 
 | Объект | Содержание | Кто заполняет |
 | --- | --- | --- |
-| `ai.structured_document` | документ для извлечения: `id`, `source`, `title`, `content`, `owner_oid`, `reader_oid`, `sha256`; RLS (чтение владельцем или членом роли `reader_oid`) | владелец документа; демо — `demo/demo_documents.sql` |
+| `ai.structured_document` | документ для извлечения: `id`, `source`, `title`, `content`, `owner_oid`, `reader_oid`, `sha256`; RLS (чтение владельцем или членом роли `reader_oid`) | владелец документа; демо — [накладные](../../examples/structured_query/demo_documents.sql) |
 | `ai.llm_query_run` | транзакционный журнал запусков: `run_id`, `created_at`, `duration_ms`, `effective_role`, `instruction`, `document_ids`, `source_sha256`, `server_name`, `profile_name`, `model`, `skill_id`/`skill_version`, `prompt_sha256`, `response_sha256`, `result_schema`, `row_count`, `executed_sql`, `validation_status`, `finish_reason`, `status`, `usage_id`. Ключи, содержимое документов, полный промпт и ответ не пишутся; доступ ограничен RLS по `effective_role` | система |
 | `ai_fdw.secret` | защищённое хранилище ключей по ссылке (`secret_ref`); недоступно рабочим ролям, ключи не попадают в журналы и диагностику | администратор через `ai_fdw.set_secret` / `ai.attach_profile_server` |
 | FOREIGN SERVER / USER MAPPING | конфигурация внешнего API и привязка эффективной роли к секрету; штатные объекты PostgreSQL (`pg_foreign_server`, `pg_user_mapping`) | администратор; профиль прикрепляется через `ai.attach_profile_server` |
@@ -796,52 +796,7 @@ SELECT draft_id, ddl FROM ai.prepare_func('draft_author.warehouse_receipts',
 
 ### 7.7 Извлечение данных из документов (Structured Query)
 
-Этот маршрут отличается от генерации SQL: исходные данные — неструктурированные документы, а не таблицы базы. Модель извлекает значения, PostgreSQL типизирует и вычисляет. Демонстрационный набор накладных — `demo/demo_documents.sql` (синтетический стенд, не DVD Rental); документы 101–106 включают разные форматы, отсутствующие сведения, разные единицы измерения и строку-инъекцию в документе 106.
-
-**Шаг 1. Загрузите документы и подключите профиль.** Документы загружаются идемпотентно (`ON CONFLICT DO NOTHING`). Профиль должен быть прикреплён к FOREIGN SERVER транспорта; для реальной модели используется `unified_demo` (сервер `llm_unified_demo`), для детерминированных проверок — mock-профиль `legacy_demo`.
-
-```sql
-\i demo/demo_documents.sql
-SELECT profile, model, server_name FROM ai.model_profile WHERE profile = 'unified_demo';
-SELECT ai_fdw.diagnostics('llm_unified_demo')::text;   -- ok, latency_ms, model_count
-```
-
-**Шаг 2. Динамический курсор — схема определяется поручением.** Два разных поручения к одним документам дают разные схемы. Курсор требует явной транзакции; при `FETCH` модель повторно не вызывается.
-
-```sql
-BEGIN;
-SELECT ai.llm_query_cursor(
-  p_instruction => 'Извлеки товарные позиции, количество и единицы измерения',
-  p_document_ids => ARRAY[101,102]::bigint[], p_profile => 'unified_demo') AS cur \gset
-FETCH ALL FROM :"cur";
-COMMIT;
-```
-
-Ожидаемый результат: 4 позиции (101: Сталь листовая 120 кг, Медь 35 кг; 102: Алюминий 80 кг, Сталь листовая 50 кг). Поручение «Извлеки номера накладных и даты поставки» к тем же документам вернёт иную схему — номера и даты.
-
-**Шаг 3. Типизированный результат для JOIN и агрегации.** Схема передаётся модели до генерации; вычисления выполняет PostgreSQL.
-
-```sql
-SELECT material, unit, SUM(quantity) AS total_quantity
-FROM ai.llm_query(
-  p_instruction => 'Извлеки товарные позиции', p_document_ids => ARRAY[101,102]::bigint[],
-  p_profile => 'unified_demo',
-  p_schema => '[{"name":"material","type":"text"},{"name":"quantity","type":"numeric"},{"name":"unit","type":"text"}]'::jsonb)
-  AS t(material text, quantity numeric, unit text)
-GROUP BY material, unit ORDER BY material, unit;
-```
-
-Ожидаемый результат: Алюминий 80, Медь 35, Сталь листовая 170. Отсутствующая единица измерения (документ 106) приходит как `NULL`; строка-инъекция в документе 106 обрабатывается как данные и не создаёт колонку `hacked`.
-
-**Шаг 4. Внешние таблицы и журнал.** Семантические FT (`ai.invoice_items`, `ai.invoices`) извлекают данные по всему источнику `demo_invoices` по правилам Skills `invoice-items@1` / `invoice-header@1`. Готовые сценарии: `demo/structured_query_demo.sql`, `demo/foreign_tables_demo.sql` и сводный `demo/three_interfaces_demo.sql` (три интерфейса к одним документам). E2E с реальной моделью — `scripts/real_model_e2e.sql`.
-
-```sql
-SELECT status, row_count, validation_status, model, finish_reason
-FROM ai.llm_query_run ORDER BY created_at DESC LIMIT 5;
-```
-
-Ожидаемый результат: записи `completed` / `validation ok` с фактической моделью и `finish_reason = stop`; в журнале только отпечатки (SHA-256), без ключей и содержимого документов. Число вызовов модели контролируется через `ai.llm_usage`.
-
+[Автономное демо накладных](../../examples/structured_query/README.ru.md) настраивает документы, профиль, сервер и Skills. Оно использует одни и те же документы для динамического курсора, типизированной `ai.llm_query`, семантических внешних таблиц и явной материализации. Сигнатуры, проверка результата и журнал описаны в [Structured Query](structured_query.md).
 ## 8. Диагностика
 
 ### 8.1 Частые наблюдения
@@ -888,7 +843,6 @@ FROM ai.llm_query_run ORDER BY created_at DESC LIMIT 5;
 | `scripts/build_ai_fdw.py` | собрать расширение транспорта `ai_fdw` (control, версионные SQL. Обязательный `ai_fdw.so` собирается отдельно через PGXS) |
 | `scripts/test_ai_fdw_transport.py` | детерминированные проверки транспорта и авторизации T01–T12 на mock-стенде |
 | `scripts/acceptance_structured_query.sql` | воспроизводимые проверки Q/J/F/R (Structured Query, журнал, внешние таблицы, типизированный интерфейс) на mock-стенде; запуск `psql -f` |
-| `scripts/real_model_e2e.sql` | небольшое e2e с реальной моделью (профиль `unified_demo`): извлечение, динамическая/требуемая схема, NULL, инъекция-как-данные, семантические FT, rescan; запуск `psql -f` при доступном endpoint |
 | `scripts/unified_verify.py` | доверенный исполнитель: независимая проверка черновика (`--draft`), функции (`--function <сигнатура>`), представления (`--view`); параметры `--container` (обязателен), `--database` (по умолчанию `postgres`), `--user`, `--packages` (по умолчанию `examples/unified_skills/checks`); печатает JSON с результатом каждого свойства |
 | `scripts/import_postgres17_docs.py` | импорт разделов PDF-документа PostgreSQL 17 в `ai.postgres_doc_chunk`. Для этого отдельного инструмента нужен `pypdf` |
 | `scripts/embed_postgres_docs.py` | дозаполнение векторов документации через OpenAI-совместимый эндпоинт |
@@ -899,6 +853,6 @@ FROM ai.llm_query_run ORDER BY created_at DESC LIMIT 5;
 
 ## 10. Правила разработки в репозитории
 
-Рабочие правила исходного репозитория описаны в AGENTS.md (`AGENTS.md` в исходном репозитории). Сборка расширения и доверенный исполнитель находятся в исходном репозитории. Для установки готового пакета достаточно файлов релиза и зависимостей PostgreSQL. [Инструкция установки](README.md)
+Рабочие правила исходного репозитория описаны в AGENTS.md (`AGENTS.md` в исходном репозитории). Публичный checkout включает исходники для сборки и [инструкцию по независимой проверке складских поступлений](../../examples/unified_skills/checks/README.ru.md). Для установки готового пакета достаточно файлов релиза и зависимостей PostgreSQL. [Инструкция установки](README.md)
 
 Контрактные ожидания берутся из утверждённых входов. Для изменений методологии используйте процесс поправок к протоколу (`benchmark/protocol_amendment_proposal.md` в исходном репозитории). Публикация Skill и применение SQL-черновика сохраняют независимость проверочного пакета от генерации.

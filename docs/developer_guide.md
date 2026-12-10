@@ -2,7 +2,7 @@
 
 [Русская версия](ru/developer_guide.md)
 
-The English examples use English comments and model prompts. Sample documents and search terms retain their original wording so full-text search examples work with the same data. The invoice fixtures under `demo/` and trusted verification tools under `scripts/` are in the source repository.
+The [standalone invoice demo](../examples/structured_query/README.md) and [warehouse verification package](../examples/unified_skills/checks/README.md) are available from this checkout.
 
 Developer guide: how to install the extension, connect a model, upload documents, publish a Skill, safely create SQL objects, and extract structured data from documents. All signatures are verified against `sql/install_*.sql` version 0.4.6. Starting from 0.3.x, all calls to external model APIs go through a unified transport `ai_fdw` 0.2.0 (FOREIGN SERVER + USER MAPPING); direct HTTP calls from `postgresql_openai` have been removed. HTTP egress is performed via a controlled libcurl path in `ai_fdw.so` (redirects are rejected), therefore **`ai_fdw.so` is mandatory for the transport**.
 
@@ -14,7 +14,7 @@ See also [Structured Query](structured_query.md), the [security model](security_
 
 ## 1. What the extension does
 
-`postgresql_openai` is a PostgreSQL 17 extension. It provides SQL access to an OpenAI-compatible API and builds a semantic contract layer on top of it. Simply put: the model responds and generates SQL inside the database, while domain rules and independent verification restrict what can be applied. Starting from 0.4.x, the extension also extracts structured data from unstructured documents: the model interprets the instruction, while PostgreSQL types, computes, and validates the structured result.
+`postgresql_openai` is a PostgreSQL extension. See [tested versions](compatibility.md). It provides SQL access to an OpenAI-compatible API and builds a semantic contract layer on top of it. Simply put: the model responds and generates SQL inside the database, while domain rules and independent verification restrict what can be applied. Starting from 0.4.x, the extension also extracts structured data from unstructured documents: the model interprets the instruction, while PostgreSQL types, computes, and validates the structured result.
 
 Capabilities:
 
@@ -268,7 +268,7 @@ All Knowledge Layer tables are under RLS; access to the source, fragments, and p
 
 | Object | Content | Populated by |
 | --- | --- | --- |
-| `ai.structured_document` | document for extraction: `id`, `source`, `title`, `content`, `owner_oid`, `reader_oid`, `sha256`; RLS (read by owner or member of role `reader_oid`) | document owner; demo — `demo/demo_documents.sql` |
+| `ai.structured_document` | document for extraction: `id`, `source`, `title`, `content`, `owner_oid`, `reader_oid`, `sha256`; RLS (read by owner or member of role `reader_oid`) | document owner; demo — [invoice fixtures](../examples/structured_query/demo_documents.sql) |
 | `ai.llm_query_run` | transactional log of runs: `run_id`, `created_at`, `duration_ms`, `effective_role`, `instruction`, `document_ids`, `source_sha256`, `server_name`, `profile_name`, `model`, `skill_id`/`skill_version`, `prompt_sha256`, `response_sha256`, `result_schema`, `row_count`, `executed_sql`, `validation_status`, `finish_reason`, `status`, `usage_id`. Keys, document contents, full prompt, and response are not written; access is restricted by RLS via `effective_role` | system |
 | `ai_fdw.secret` | secure key storage by reference (`secret_ref`); inaccessible to worker roles, keys do not appear in logs or diagnostics | administrator via `ai_fdw.set_secret` / `ai.attach_profile_server` |
 | FOREIGN SERVER / USER MAPPING | configuration of the external API and binding of the effective role to the secret; standard PostgreSQL objects (`pg_foreign_server`, `pg_user_mapping`) | administrator; profile is attached via `ai.attach_profile_server` |
@@ -796,52 +796,7 @@ The optimizer changes nothing in the database: it returns an estimated plan and 
 
 ### 7.7 Extracting Data from Documents (Structured Query)
 
-This route differs from SQL generation: the source data consists of unstructured documents, not database tables. The model extracts values, while PostgreSQL handles typing and computation. The demonstration invoice set is `demo/demo_documents.sql` (a synthetic testbed, not DVD Rental); documents 101–106 include various formats, missing information, different units of measurement, and an injection string in document 106.
-
-**Step 1. Load documents and attach a profile.** Documents are loaded idempotently (`ON CONFLICT DO NOTHING`). The profile must be attached to the FOREIGN SERVER transport; for the real model, `unified_demo` is used (server `llm_unified_demo`), while for deterministic checks, the mock profile `legacy_demo` is used.
-
-```sql
-\i demo/demo_documents.sql
-SELECT profile, model, server_name FROM ai.model_profile WHERE profile = 'unified_demo';
-SELECT ai_fdw.diagnostics('llm_unified_demo')::text;   -- ok, latency_ms, model_count
-```
-
-**Step 2. Dynamic cursor — schema is determined by the prompt.** Two different prompts for the same documents yield different schemas. The cursor requires an explicit transaction; with `FETCH`, the model is not called again.
-
-```sql
-BEGIN;
-SELECT ai.llm_query_cursor(
-  p_instruction => 'Extract the line items, quantities, and units of measure.',
-  p_document_ids => ARRAY[101,102]::bigint[], p_profile => 'unified_demo') AS cur \gset
-FETCH ALL FROM :"cur";
-COMMIT;
-```
-
-Expected result: 4 items (101: Sheet Steel 120 kg, Copper 35 kg; 102: Aluminum 80 kg, Sheet Steel 50 kg). The prompt "Extract invoice numbers and delivery dates" for the same documents will return a different schema — numbers and dates.
-
-**Step 3. Typed result for JOIN and aggregation.** The schema is passed to the model before generation; PostgreSQL performs the computations.
-
-```sql
-SELECT material, unit, SUM(quantity) AS total_quantity
-FROM ai.llm_query(
-  p_instruction => 'Extract the line items.', p_document_ids => ARRAY[101,102]::bigint[],
-  p_profile => 'unified_demo',
-  p_schema => '[{"name":"material","type":"text"},{"name":"quantity","type":"numeric"},{"name":"unit","type":"text"}]'::jsonb)
-  AS t(material text, quantity numeric, unit text)
-GROUP BY material, unit ORDER BY material, unit;
-```
-
-Expected result: Aluminum 80, Copper 35, Sheet Steel 170. The missing unit of measurement (document 106) arrives as `NULL`; the injection string in document 106 is treated as data and does not create a `hacked` column.
-
-**Step 4. Foreign tables and logging.** Semantic FTs (`ai.invoice_items`, `ai.invoices`) extract data across the entire source `demo_invoices` according to Skills rules `invoice-items@1` / `invoice-header@1`. Ready-made scenarios: `demo/structured_query_demo.sql`, `demo/foreign_tables_demo.sql`, and the consolidated `demo/three_interfaces_demo.sql` (three interfaces to the same documents). E2E with the real model — `scripts/real_model_e2e.sql`.
-
-```sql
-SELECT status, row_count, validation_status, model, finish_reason
-FROM ai.llm_query_run ORDER BY created_at DESC LIMIT 5;
-```
-
-Expected result: records `completed` / `validation ok` with the actual model and `finish_reason = stop`; the log contains only fingerprints (SHA-256), without keys or document content. The number of model calls is controlled via `ai.llm_usage`.
-
+The [standalone invoice demo](../examples/structured_query/README.md) sets up the documents, profile, server and Skills. It exercises the dynamic cursor, typed `ai.llm_query`, semantic foreign tables and explicit materialization with the same input. See [Structured Query](structured_query.md) for signatures, result validation and the run journal.
 ## 8. Diagnostics
 
 ### 8.1 Common Observations
@@ -888,7 +843,6 @@ Expected result: records `completed` / `validation ok` with the actual model and
 | `scripts/build_ai_fdw.py` | Build the control and versioned SQL files for `ai_fdw`. Use PGXS to build the required `ai_fdw.so` separately. |
 | `scripts/test_ai_fdw_transport.py` | deterministic checks for transport and authorization T01–T12 on a mock stand |
 | `scripts/acceptance_structured_query.sql` | reproducible checks for Q/J/F/R (Structured Query, log, external tables, typed interface) on a mock stand; run `psql -f` |
-| `scripts/real_model_e2e.sql` | small e2e with a real model (profile `unified_demo`): extraction, dynamic/required schema, NULL, injection-as-data, semantic FT, rescan; run `psql -f` when endpoint is available |
 | `scripts/unified_verify.py` | trusted executor: independent verification of draft (`--draft`), functions (`--function <сигнатура>`), views (`--view`); parameters `--container` (required), `--database` (default `postgres`), `--user`, `--packages` (default `examples/unified_skills/checks`); prints JSON with the result of each property |
 | `scripts/import_postgres17_docs.py` | import sections of PostgreSQL 17 PDF documentation into `ai.postgres_doc_chunk`. This separate tool requires `pypdf` |
 | `scripts/embed_postgres_docs.py` | backfill documentation vectors via OpenAI-compatible endpoint |
@@ -899,6 +853,6 @@ Expected result: records `completed` / `validation ok` with the actual model and
 
 ## 10. Repository Development Rules
 
-Working rules for the source repository are described in AGENTS.md (`AGENTS.md` in the source repository). Extension build and trusted executor are located in the source repository. For installing a ready-made package, release files and PostgreSQL dependencies are sufficient. [Installation instructions](../README.md)
+Working rules for the source repository are described in AGENTS.md (`AGENTS.md` in the source repository). This checkout includes the source build and the [warehouse verification walkthrough](../examples/unified_skills/checks/README.md). For installing a ready-made package, release files and PostgreSQL dependencies are sufficient. [Installation instructions](../README.md)
 
 Contractual expectations are taken from approved inputs. For methodology changes, use the protocol amendment process (`benchmark/protocol_amendment_proposal.md` in the source repository). Skill publication and SQL draft application maintain the independence of the verification package from generation.

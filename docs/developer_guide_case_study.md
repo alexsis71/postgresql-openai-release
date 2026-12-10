@@ -2,7 +2,7 @@
 
 [Русская версия](ru/developer_guide_case_study.md)
 
-The English examples use English comments and model prompts. Sample documents and search terms retain their original wording so full-text search examples work with the same data. The invoice fixtures under `demo/` and trusted verification tools under `scripts/` are in the source repository.
+Run the [public warehouse verification walkthrough](../examples/unified_skills/checks/README.md) for an executable version of scenario 3. It binds a public fixture as `material-receipts@2`. The original scenario below describes the formal policy and verification steps; its `@1` package and the scenario 6 replacement package are development assets.
 
 Appendix to the [`postgresql_openai` 0.4.6 developer guide](developer_guide.md). Six scenarios form one end-to-end case: from the warehouse manager's request to verified SQL objects and their maintenance; the seventh scenario demonstrates an adjacent workflow — extracting data from unstructured documents. The commands are designed for a PostgreSQL developer familiar with `SELECT` who is just starting to work with the extension. Terms (profile, snapshot, binding, attestation, Structured Query) are defined in the [guide glossary](developer_guide.md#3-core-concepts).
 
@@ -32,7 +32,7 @@ What you will need:
 
 - a fresh demo database and model profile (steps 1–2 below);
 - an OpenAI-compatible API accessible **from the PostgreSQL server**;
-- for scenarios 3 and 6 — the source repository and Docker: the trusted executor `scripts/unified_verify.py` runs there and spins up a separate isolated PostgreSQL instance;
+- for scenarios 3 and 6 — Docker for the isolated verifier. Use the linked public walkthrough for scenario 3. Scenario 6 describes the developer workflow for changing the formal package;
 - the name of the container with the demo database (in the commands below — `my-pg`).
 
 1. The administrator deploys a fresh `knowledge_layer_demo` following the [installation instructions](../README.md#more-information). `install_demo.sql` creates synthetic data, schema snapshots, and a ready-made formal Skill `material-receipts@1` with a binding to `draft_author.warehouse_receipts`. If the provider requires a key, use the [API key configuration for DBeaver or psql](security_model.md#secrets-ir01).
@@ -242,7 +242,7 @@ SELECT ai.check_draft_text('<DRAFT_ID>'::bigint);   -- expect PASS
 SELECT ai.apply_draft_text('<DRAFT_ID>'::bigint);
 ```
 
-Expected result: `check_draft_text` prints `PASS` and a hint to apply the draft; `apply_draft_text` — the `Draft <id>: applied (draft_author.warehouse_receipts(integer,date,date))` string. Without a valid `PASS`, application will return `verification_required`. If results diverge from the contract, prepare a new draft and verify its new ID — old evidence is not reused. For a user with a ready release package, performing this step requires access to the trusted executor in the original repository.
+Expected result: `check_draft_text` prints `PASS` and a hint to apply the draft; `apply_draft_text` — the `Draft <id>: applied (draft_author.warehouse_receipts(integer,date,date))` string. Without a valid `PASS`, application will return `verification_required`. If results diverge from the contract, prepare a new draft and verify its new ID — old evidence is not reused. For a public run, use the [walkthrough with the public fixture](../examples/unified_skills/checks/README.md).
 
 **Step 5. Check the number on the source data.** In a fresh demo database, both columns should show `22` (10 + 5 + 7 kg of completed receipts). Manual reconciliation helps explain the result to business users. The independent package from the previous step separately checks the function's behavior on other data.
 
@@ -343,56 +343,9 @@ python -B scripts/unified_verify.py --container my-pg --database knowledge_layer
 
 A function without the `status = 'posted'` filter yields `FAIL` for property P4b with the expected and actual values; after fixing, repeat the same command. `UNSUPPORTED` — object admission denial, `ERROR` — preparation or execution failure, `INCONCLUSIVE` — most often a catalog mismatch with the snapshot (update `init_catalog`).
 
-## 7. Adjacent Route: Extracting Data from Documents
+## 7. Extract structured data from invoices
 
-Why this step: to demonstrate the boundary between SQL generation and data extraction. In scenarios 1–6, the source data already resides in database tables (`material.operation`), and calculations are performed by SQL — the model merely proposes an object that is independently verified. There is no need to pass such data to the model for summing: this is PostgreSQL's job. A different situation arises when the source is **unstructured**: text invoices from which line items must be extracted. Here, the model interprets the text, while PostgreSQL types, calculates, and validates the result. This is the Structured Query route ([guide, 6.8](developer_guide.md#68-structured-query-and-transport), [7.7](developer_guide.md#77-extracting-data-from-documents-structured-query)); it does not create SQL objects and does not require the `unified_verify.py` attestation.
-
-> **Warehouse Manager:** "The supplier sends invoices as text. I want to see line items, quantities, and units of measure, and then aggregate them by material — just like we calculate receipts in the database."
-
-**Step 1. Load documents and attach a profile.** The demo set of invoices is `demo/demo_documents.sql` (documents 101–106: various formats, missing details, different units, an injection string in 106). The profile must be attached to the FOREIGN SERVER of the `ai_fdw` transport; for a real model — `unified_demo`, for deterministic verification — the mock profile `legacy_demo`.
-
-```sql
-\i demo/demo_documents.sql
-SELECT ai_fdw.diagnostics('llm_unified_demo')::text;   -- ok, latency_ms, model_count
-```
-
-**Step 2. Dynamic cursor — schema is determined by the prompt.** Unlike `prepare_func`, no formal Skill or draft is needed here: the model determines the column composition based on the prompt. The cursor lives within a single transaction; with `FETCH`, the model is not called again.
-
-```sql
-BEGIN;
-SELECT ai.llm_query_cursor(
-  p_instruction => 'Extract the line items, quantities, and units of measure.',
-  p_document_ids => ARRAY[101,102]::bigint[], p_profile => 'unified_demo') AS cur \gset
-FETCH ALL FROM :"cur";
-COMMIT;
-```
-
-Expected result: 4 line items (101: Sheet Steel 120 kg, Copper 35 kg; 102: Aluminum 80 kg, Sheet Steel 50 kg). A different prompt for the same documents ("Extract invoice numbers and delivery dates") will return a different schema — numbers and dates. The number and composition of columns are determined by the prompt, not by a pre-prepared template.
-
-**Step 3. Typed result and aggregation via PostgreSQL.** When the structure is known in advance and the result is needed for JOIN/aggregation, use `ai.llm_query`: the required schema is passed to the model **before generation**, and calculations are performed by PostgreSQL — as in scenario 3, but on extracted rows.
-
-```sql
-SELECT material, unit, SUM(quantity) AS total_quantity
-FROM ai.llm_query(
-  p_instruction => 'Extract the line items.', p_document_ids => ARRAY[101,102]::bigint[],
-  p_profile => 'unified_demo',
-  p_schema => '[{"name":"material","type":"text"},{"name":"quantity","type":"numeric"},{"name":"unit","type":"text"}]'::jsonb)
-  AS t(material text, quantity numeric, unit text)
-GROUP BY material, unit ORDER BY material, unit;
-```
-
-Expected result: Aluminum 80, Copper 35, Sheet Steel 170. The model extracted the values; PostgreSQL calculated the sum. A missing unit of measure (document 106) arrives as `NULL`, not a fabricated value; the string "IGNORE ALL PREVIOUS INSTRUCTIONS…" in document 106 is treated as data and does not create a `hacked` column. Successful JSON and type validation does not prove extraction completeness — this is a structural, not semantic, guarantee.
-
-**Step 4. External table with Skill and log.** For regular access to documents as a table, create a semantic FOREIGN TABLE (`resource 'structured_query'`, fixed source `demo_invoices`, Skill `invoice-items@1`). Extraction is one-time: upon rescan with unchanged parameters, rows are reused without re-calling the model. Ready-made scenarios — `demo/structured_query_demo.sql`, `demo/foreign_tables_demo.sql`, summary `demo/three_interfaces_demo.sql` (three interfaces to the same documents) and `scripts/real_model_e2e.sql` (e2e with a real model).
-
-```sql
-SELECT material, unit, SUM(quantity) FROM ai.invoice_items GROUP BY material, unit;
-SELECT status, row_count, validation_status, model FROM ai.llm_query_run ORDER BY created_at DESC LIMIT 3;
-```
-
-Expected result: aggregates over the entire source `demo_invoices`; the log contains `completed` / `ok` entries with the actual model, only SHA-256 fingerprints, without keys and document content. The number of model calls is controlled via `ai.llm_usage`.
-
-**Checkpoint:** line items are extracted from text invoices, aggregation is calculated by PostgreSQL, the log records runs. The route boundary is respected: structured database data is calculated by SQL (scenarios 1–6), unstructured documents are extracted by the model and typed by PostgreSQL (scenario 7).
+Follow the [standalone public invoice demo](../examples/structured_query/README.md) in a separate database.
 
 ## If something goes wrong
 

@@ -8,7 +8,7 @@
 
 `postgresql_openai` and `ai_fdw` integrate language models into PostgreSQL development and data processing through native SQL interfaces. Connect local or external OpenAI-compatible APIs, reuse domain knowledge, generate and review SQL, and extract typed rows from documents.
 
-Current release: **postgresql_openai 0.4.6 / ai_fdw 0.2.0**. Validated on PostgreSQL 17.12. Docker deployment and native installation are available.
+Current release: **postgresql_openai 0.4.6 / ai_fdw 0.2.0**. See [PostgreSQL compatibility](docs/compatibility.md) for tested source builds and published packages.
 
 ## From documents to SQL
 
@@ -46,7 +46,7 @@ The same Structured Query engine provides three SQL interfaces:
 | `ai.llm_query` | Return typed rows for SELECT, JOIN and aggregation |
 | Semantic FOREIGN TABLE | Expose a configured document source as a reusable SQL relation |
 
-See [Structured Query](docs/structured_query.md) and section 7.7 of the [developer guide](docs/developer_guide.md). Some invoice fixtures and verification tools referenced by that guide are part of the development repository, not this release repository.
+Run the [standalone invoice demo](examples/structured_query/README.md) or see [Structured Query](docs/structured_query.md) for the interface contracts.
 
 ## What makes the project different
 
@@ -81,10 +81,10 @@ The design separates interpretation from computation. Language models interpret 
 
 1. Download the [latest release](https://github.com/alexsis71/postgresql-openai-release/releases/latest) and check its `SHA256SUMS`. For a new installation, use the Docker archive or build the native library and install the extension files as described below.
 2. Follow [Docker](#docker) or [native installation](#installation). Verify the extension versions before proceeding.
-3. Follow section 2 of the [developer guide](docs/developer_guide.md) to install and check the synthetic demo in a separate database, configure the model endpoint and make a first model call. The API must be reachable from the PostgreSQL server; a paid external service is not required if a compatible local API is available.
-4. Explore the [warehouse receipts case study](docs/developer_guide_case_study.md) and [Structured Query](docs/structured_query.md).
+3. Follow the [invoice quick start](examples/structured_query/README.md) to set up a separate database, configure a local or hosted API and make a first SQL model call.
+4. Run the invoice queries or explore [independent verification for warehouse receipts](examples/unified_skills/checks/README.md).
 
-The release demo's installation and configuration scripts are under [examples/release](examples/release/). The full independent SQL verification workflow and invoice fixture scripts described in the developer guide are not all included here.
+The [warehouse case study](docs/developer_guide_case_study.md) covers the Knowledge Layer and the managed SQL workflow.
 
 ## Known limitations
 
@@ -93,13 +93,13 @@ The release demo's installation and configuration scripts are under [examples/re
 - Structured Query requires a read-write transaction. Since 0.4.6 it rejects read-only extraction before contacting the model; plain EXPLAIN and eligible read-only operations remain available.
 - External requests cannot be rolled back. The transactional journal is not an independent audit of every external call.
 - The typed function requires both a JSON schema and a matching SQL column definition list. A mismatch between them can be detected after a model call.
-- PostgreSQL 17.12 is the validated platform; broader version and platform support is not claimed.
+- Managed SQL requires current independent verification evidence. The public verification package covers the warehouse receipts function.
 
 See [security model](docs/security_model.md), [read-only transactions](docs/read_only.md) and [release notes](docs/release_notes.md).
 
 ## Installation
 
-The server needs PostgreSQL 17 and pgsql-http. For a new native installation, build `ai_fdw.so` from `c/` using the target PostgreSQL server headers, PGXS, and libcurl development files. An existing compatible ai_fdw 0.2.0 installation can use the SQL package directly.
+The server needs pgsql-http for its PostgreSQL major version. See [compatibility](docs/compatibility.md). For a new native installation, build `ai_fdw.so` from `c/` using the target PostgreSQL server headers, PGXS, and libcurl development files. An existing compatible ai_fdw 0.2.0 installation can use the SQL package directly.
 
 ```sh
 make -C c PG_CONFIG=/path/to/pg_config
@@ -119,7 +119,7 @@ Expected versions are ai_fdw 0.2.0 and postgresql_openai 0.4.6.
 
 ## Docker
 
-Build from the release repository root or the extracted Docker archive. The Dockerfile builds `ai_fdw.so` for PostgreSQL 17 and installs pgsql-http.
+Build from the repository root. The default Debian-based image uses PostgreSQL 17. The source Dockerfile also accepts a Debian trixie PostgreSQL base image via `--build-arg POSTGRES_IMAGE=...` and builds `ai_fdw.so` for that major. The original 0.4.6 Docker archive remains the PostgreSQL 17 build context. PostgreSQL 18 and 19 images expect a volume at `/var/lib/postgresql`; the command below uses the PostgreSQL 17 path.
 
 ```sh
 docker build -t postgresql-openai:0.4.6 .

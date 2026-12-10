@@ -4,7 +4,7 @@ This public release repository welcomes technical feedback, reproducible bug rep
 
 ## Report an issue
 
-Use [GitHub Issues](https://github.com/alexsis71/postgresql-openai-release/issues). Before posting, search existing issues and check the [developer guide](docs/developer_guide.md), [security model](docs/security_model.md) and [known limitations](README.md#known-limitations).
+Use [GitHub Issues](https://github.com/alexsis71/postgresql-openai-release/issues) for reproducible bugs and concrete tasks. Use [Discussions](https://github.com/alexsis71/postgresql-openai-release/discussions) for questions, ideas and examples. Before posting, search existing issues and check the [developer guide](docs/developer_guide.md), [security model](docs/security_model.md) and [known limitations](README.md#known-limitations).
 
 Include:
 
@@ -19,7 +19,9 @@ Do not submit secrets, confidential documents, full prompts containing sensitive
 
 Discuss significant interface, transport or architecture changes in an issue before implementation. For documentation suggestions, include the affected path and proposed correction. Keep English and Russian documentation consistent, preserve native PostgreSQL semantics, and distinguish structural validation from factual accuracy.
 
-The public repository contains release materials; some build, test and verification tooling is maintained separately. A repository-wide license is not yet declared. Please clarify contribution and licensing terms with the maintainer before submitting code intended for incorporation or redistribution.
+For future releases, update the version references in both public READMEs in place. Package-specific instructions belong in the archive and must not overwrite the public introduction or diagram. Check both READMEs and run the [compatibility workflow](.github/workflows/compatibility.yml) before publishing.
+
+A repository-wide license is not yet declared. Please clarify contribution and licensing terms with the maintainer before submitting code intended for incorporation or redistribution.
 
 ## По-русски
 
