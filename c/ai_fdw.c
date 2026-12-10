@@ -262,6 +262,9 @@ aiGetForeignPaths(PlannerInfo *root, RelOptInfo *baserel, Oid foreigntableid)
 			 create_foreignscan_path(root, baserel,
 									 NULL,	/* default pathtarget */
 									 baserel->rows,
+#if PG_VERSION_NUM >= 180000
+									 0,		/* disabled_nodes (PG18+) */
+#endif
 									 0,		/* startup cost */
 									 1000,	/* total cost */
 									 NIL,	/* no pathkeys */
