@@ -9,7 +9,7 @@ This is a direction of work, not a release schedule or a commitment to implement
 ## Near term
 
 - Make the public quick start self-contained, including a small document extraction example and reproducible expected results.
-- Improve public availability of the tools and evidence needed to reproduce independent SQL verification, subject to licensing decisions.
+- Extend public verification examples as redistribution rights for their tools, fixtures and evidence are confirmed.
 - Collect feedback from users on installation, SQL interfaces and real document use cases.
 - Improve examples of explicit materialization and document the number of model calls.
 

@@ -21,6 +21,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /stage/ /
+COPY LICENSE THIRD_PARTY_NOTICES.md /usr/share/doc/postgresql-openai/
 COPY <<'SQL' /docker-entrypoint-initdb.d/10-postgresql-openai.sql
 CREATE EXTENSION IF NOT EXISTS ai_fdw CASCADE;
 CREATE EXTENSION IF NOT EXISTS postgresql_openai;

@@ -159,4 +159,4 @@ The SQL package supports a direct upgrade from 0.4.5. The full Docker archive al
 
 Technical feedback, reproducible issues and practical use cases are welcome. See [Contributing](CONTRIBUTING.md), [Roadmap](ROADMAP.md), [Security reporting](SECURITY.md) and [GitHub Issues](https://github.com/alexsis71/postgresql-openai-release/issues).
 
-This is the public release repository. Some development tooling is maintained separately. No repository-wide license is currently declared; public availability does not itself grant permission to redistribute or modify the code. See applicable notices and contact the maintainer about licensing.
+The project materials in this checkout are available under the [PostgreSQL License](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for dependency licenses.

@@ -21,7 +21,7 @@ Discuss significant interface, transport or architecture changes in an issue bef
 
 For future releases, update the version references in both public READMEs in place. Package-specific instructions belong in the archive and must not overwrite the public introduction or diagram. Check both READMEs and run the [compatibility workflow](.github/workflows/compatibility.yml) before publishing.
 
-A repository-wide license is not yet declared. Please clarify contribution and licensing terms with the maintainer before submitting code intended for incorporation or redistribution.
+Contribute under the [PostgreSQL License](LICENSE) and confirm you have the right to submit your changes under those terms. Identify any reused material and its license. Include the project license and applicable [third-party notices](THIRD_PARTY_NOTICES.md) in new release packages. Include only materials whose redistribution terms are documented.
 
 ## По-русски
 
