@@ -1,3 +1,13 @@
+# 0.4.9 — formal requirements from conversation
+
+- Review sourced decisions from ai.draft_skill and use ai.formalize_skill to build a formal Skill from explicit selections. Publish and bind separately.
+- Preflight inherits confirmed values without treating paraphrases as changes.
+- ai.describe_contract describes functions and views.
+- Breaking change since 0.4.7: ai.skill_verification and mandatory independent receipts have been removed. Adapt callers using verification. Test output against trusted data before committing.
+- [Installation and migration](../README.md) · [Russian walkthrough](ru/grs_monthly_report.md)
+
+> **0.4.9:** [Current instructions](../README.md). The following material documents the workflow through 0.4.7.
+
 # postgresql_openai 0.4.7
 
 Version 0.4.7 adds profile-scoped reasoning controls. Use ai.set_reasoning to override the mode for the current transaction or ai.set_model_profile_reasoning to save a default. Configure each profile with the modes accepted by its endpoint.

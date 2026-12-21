@@ -8,7 +8,7 @@
 
 `postgresql_openai` and `ai_fdw` integrate language models into PostgreSQL development and data processing through native SQL interfaces. Connect local or external OpenAI-compatible APIs, reuse domain knowledge, generate and review SQL, and extract typed rows from documents.
 
-Current release: **postgresql_openai 0.4.7 / ai_fdw 0.2.0**. See [PostgreSQL compatibility](docs/compatibility.md) for tested source builds and published packages.
+Current release: **postgresql_openai 0.4.9 / ai_fdw 0.2.0**. See [PostgreSQL compatibility](docs/compatibility.md) for tested source builds and published packages.
 
 ## From documents to SQL
 
@@ -50,8 +50,8 @@ Run the [standalone invoice demo](examples/structured_query/README.md) or see [S
 
 ## What makes the project different
 
-- **Knowledge-driven SQL development.** Generate and review functions and views using database metadata, documentation and domain knowledge. For managed targets, the controlled prepare/verify/apply workflow requires current independent verification evidence before a draft can be applied.
-- **Unified Skills.** Versioned, reusable domain rules, SQL examples and object bindings supply context for generation, review and extraction. Formal Skills can additionally refer to independent verification packages.
+- **SQL development.** Prepare a draft, inspect its model review and test the applied function in a transaction.
+- **Unified Skills.** Versioned, reusable domain rules, SQL examples and object bindings supply context for generation, review and extraction.
 - **Knowledge Layer and RAG.** Search authorized business materials and PostgreSQL documentation; review and confirm proposed domain facts.
 - **Semantic foreign tables.** Extract information from documents into declared relational schemas. PostgreSQL handles JOIN, filtering and aggregation rather than delegating these computations to a model.
 - **PostgreSQL-native transport.** The mandatory `ai_fdw.so` library uses libcurl for completions, embeddings, model discovery and diagnostics. FOREIGN SERVER and USER MAPPING control endpoints and credentials. Redirects are rejected. `pgsql-http` remains a compatibility dependency.
@@ -72,7 +72,7 @@ flowchart TD
     C --> T
     T --> L["Local and external<br/>LLM APIs"]
     Q --> R["Typed rows:<br/>cursor, function,<br/>foreign table"]
-    G --> V["Independent<br/>verification"]
+    G --> V["SQL tests"]
 ```
 
 The design separates interpretation from computation. Language models interpret instructions and generate candidates; PostgreSQL supplies types, relational operations, privileges and verifiable execution. Structural validity is not proof of factual accuracy.
@@ -82,9 +82,9 @@ The design separates interpretation from computation. Language models interpret 
 1. Download the [latest release](https://github.com/alexsis71/postgresql-openai-release/releases/latest) and check its `SHA256SUMS`. For a new installation, use the Docker archive or build the native library and install the extension files as described below.
 2. Follow [Docker](#docker) or [native installation](#installation). Verify the extension versions before proceeding.
 3. Follow the [invoice quick start](examples/structured_query/README.md) to set up a separate database, configure a local or hosted API and make a first SQL model call.
-4. Run the invoice queries or explore [independent verification for warehouse receipts](examples/unified_skills/checks/README.md).
+4. Try the [monthly reporting walkthrough in Russian](docs/ru/grs_monthly_report.md).
 
-The [warehouse case study](docs/developer_guide_case_study.md) covers the Knowledge Layer and the managed SQL workflow.
+The warehouse example describes the historical 0.4.7 workflow.
 
 ## Known limitations
 
@@ -93,7 +93,7 @@ The [warehouse case study](docs/developer_guide_case_study.md) covers the Knowle
 - Structured Query requires a read-write transaction. Since 0.4.6 it returns SQLSTATE `25006` for read-only extraction before contacting the model. Plain EXPLAIN and eligible read-only operations remain available.
 - External requests cannot be rolled back. The transactional journal is not an independent audit of every external call.
 - The typed function requires both a JSON schema and a matching SQL column definition list. A mismatch between them can be detected after a model call.
-- Managed SQL requires current independent verification evidence. The public verification package covers the warehouse receipts function.
+- Independent receipts are no longer required to apply drafts. Warehouse and verifier instructions apply to 0.4.7 only.
 
 See [security model](docs/security_model.md), [read-only transactions](docs/read_only.md) and [release notes](docs/release_notes.md).
 
@@ -115,35 +115,28 @@ SELECT extname, extversion FROM pg_extension
 WHERE extname IN ('ai_fdw', 'postgresql_openai') ORDER BY extname;
 ```
 
-Expected versions are ai_fdw 0.2.0 and postgresql_openai 0.4.7.
+Expected versions are ai_fdw 0.2.0 and postgresql_openai 0.4.9.
 
 ## Docker
 
 Build from the repository root. The default Debian-based image uses PostgreSQL 17. The source Dockerfile also accepts a Debian trixie PostgreSQL base image via `--build-arg POSTGRES_IMAGE=...` and builds `ai_fdw.so` for that major. PostgreSQL 18 and 19 images expect a volume at `/var/lib/postgresql`; the command below uses the PostgreSQL 17 path.
 
 ```sh
-docker build -t postgresql-openai:0.4.7 .
+docker build -t postgresql-openai:0.4.9 .
 docker run -d --name postgresql-openai \
   --env POSTGRES_DB=ai_demo \
   --env POSTGRES_PASSWORD_FILE=/run/secrets/postgres_password \
   --mount type=bind,source=/absolute/path/to/postgres_password,target=/run/secrets/postgres_password,readonly \
   --mount source=postgresql-openai-data,target=/var/lib/postgresql/data \
-  -p 127.0.0.1:5432:5432 postgresql-openai:0.4.7
+  -p 127.0.0.1:5432:5432 postgresql-openai:0.4.9
 docker exec postgresql-openai psql -U postgres -d ai_demo -c '\dx'
 ```
 
-Use the absolute path to the password file. On first startup with an empty volume, the image creates ai_fdw 0.2.0 and postgresql_openai 0.4.7 in `POSTGRES_DB`. For an existing volume, apply the SQL upgrade steps below. [Official PostgreSQL image initialization](https://github.com/docker-library/docs/blob/master/postgres/README.md#initialization-scripts)
+Use the absolute path to the password file. On first startup with an empty volume, the image creates ai_fdw 0.2.0 and postgresql_openai 0.4.9 in `POSTGRES_DB`. For an existing volume, apply the SQL upgrade steps below. [Official PostgreSQL image initialization](https://github.com/docker-library/docs/blob/master/postgres/README.md#initialization-scripts)
 
-## Upgrading
+## Upgrading to 0.4.9
 
-Back up the database and install the new extension files and library. If ai_fdw is absent, run `CREATE EXTENSION ai_fdw CASCADE`. If ai_fdw 0.1.0 is installed, upgrade it before postgresql_openai.
-
-```sql
-ALTER EXTENSION ai_fdw UPDATE TO '0.2.0';
-ALTER EXTENSION postgresql_openai UPDATE TO '0.4.7';
-```
-
-The SQL package supports a direct upgrade from 0.4.6. The full Docker archive also includes the existing upgrade paths from 0.2.13, 0.2.14, 0.4.2, and 0.4.4 via 0.4.5 and 0.4.6. Migration attaches profiles that lack a server. An administrator must resolve ambiguous secret bindings. [Migration guide](docs/migration_guide.md)
+Verify a backup and install the files from extension/. From 0.4.7 run `psql -X -v ON_ERROR_STOP=1 -d DB -f scripts/migrate_047.sql` as the extension owner with administrative rights during maintenance. This locks tables, keeps a restricted us047_archive and upgrades the extension. Reprepare affected drafts. Do not use plain ALTER from 0.4.7. From 0.4.8 use `ALTER EXTENSION postgresql_openai UPDATE TO '0.4.9';`. Upgrade older versions to 0.4.7 first.
 
 ## More information
 

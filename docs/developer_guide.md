@@ -1,3 +1,5 @@
+> **0.4.9:** [Current instructions](../README.md). The following material documents the workflow through 0.4.7.
+
 # Developer Guide — postgresql_openai 0.4.7
 
 [Русская версия](ru/developer_guide.md)
