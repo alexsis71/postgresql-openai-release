@@ -25,7 +25,7 @@ $skill$::jsonb
             SELECT FROM ai.skill WHERE name = draft->>'name' AND version = 1
               AND description = draft->>'description' AND instructions = draft->>'instructions'
               AND cardinality(catalog_objects) = 0 AND sql_examples = '[]'::jsonb
-              AND NOT requires_snapshot AND unified IS NULL
+              AND cardinality(extensions) = 0 AND NOT requires_snapshot AND unified IS NULL
               AND proposed_facts = '[]'::jsonb AND confirmed_knowledge = '[]'::jsonb
         ) THEN
             RAISE EXCEPTION 'Conflicting published Skill %@1', draft->>'name';
