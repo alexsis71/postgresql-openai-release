@@ -2,15 +2,16 @@
 
 [English](../compatibility.md)
 
-Исходники из текущего checkout собираются и устанавливают postgresql_openai **0.4.7** и ai_fdw **0.2.0** с заголовками целевого сервера. Проверки выполнены на Debian 13, Linux x86-64.
+[Проверка 0.4.9 в CI](https://github.com/alexsis71/postgresql-openai-release/actions/runs/50780427042) включала сборку и испытания Structured Query с имитацией API на Linux. Проверялись SQL, внешние таблицы, число HTTP-запросов и разграничение доступа.
 
-| PostgreSQL | Пакет сервера | Установка из исходников | Артефакты v0.4.7 |
-|---|---|---|---|
-| 17.12 | `17.12-1.pgdg13+1` | Сборка и установка прошли | Контекст Docker и SQL-пакет обновления |
-| 18.7 | `18.7-1.pgdg13+5` | Сборка и установка прошли | Контекст Docker |
-| 19.0 | `19.0-2.pgdg13+1` | Сборка и установка прошли | Контекст Docker |
+| PostgreSQL | Docker | CI |
+|---|---|---|
+| 17 | `postgres:17-trixie` | PASS |
+| 18 | `postgres:18.7-trixie` | PASS |
+| 19 | `postgres:19.0-trixie` | PASS |
 
-PostgreSQL 19.0 — стабильная версия PostgreSQL. Для сборки на 18 и 19 нужны правки совместимости из текущего checkout. Таблица описывает указанные версии и платформу. См. [примечания PostgreSQL 19.0](https://www.postgresql.org/docs/release/19.0/) и [опубликованные архивы расширений](https://github.com/alexsis71/postgresql-openai-release/releases/tag/v0.4.7).
+[Поставка](https://github.com/alexsis71/postgresql-openai-release/releases/tag/v0.4.9) предназначена для чистой установки. ZIP с SQL не содержит бинарной библиотеки. Архив Docker содержит файлы для сборки. Проверки не подтверждают работу непосредственно в Windows или macOS и не оценивают качество реальной модели.
+
 
 ## Docker и CI
 

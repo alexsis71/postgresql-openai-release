@@ -22,7 +22,7 @@ SELECT current_setting('ai.model_profile', true) AS generator,
        current_setting('ai.reviewer_profile', true) AS reviewer;
 ```
 
-The offline check does not establish model availability. Interpret each result in the context of the task. For example, a missing embedding profile does not prevent you from reading a function's contract. An empty session setting does not tell you whether any profiles are registered.
+If the current role lacks permission for this check, ask the administrator for the result. The offline check does not establish model availability. Interpret each result in the context of the task. For example, a missing embedding profile does not prevent you from reading a function's contract. An empty session setting does not tell you whether any profiles are registered.
 
 ## Control what reaches the model
 

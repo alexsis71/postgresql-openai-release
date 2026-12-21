@@ -4,7 +4,6 @@ GRANT SELECT, INSERT ON ai.conversation TO knowledge_author;
 GRANT UPDATE (turn_count,updated_at) ON ai.conversation TO knowledge_author;
 GRANT SELECT, INSERT ON ai.message TO knowledge_author;
 GRANT SELECT (id,draft), INSERT (draft) ON ai.interactive_skill_draft TO knowledge_author;
-GRANT SELECT ON ai.skill_verification TO knowledge_author;
 GRANT EXECUTE ON FUNCTION ai.create_conversation(text),ai.list_conversations(),
     ai.llm(text,text,text,jsonb,text[]),ai.llm_with_context(text,text,text,jsonb,text[]),
     ai.chat(uuid,text,text,text,text[]),ai.draft_skill(uuid,text,text,text),

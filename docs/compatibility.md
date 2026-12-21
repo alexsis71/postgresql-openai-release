@@ -1,16 +1,16 @@
 # PostgreSQL compatibility
 
 [По-русски](ru/compatibility.md)
+The [0.4.9 CI run](https://github.com/alexsis71/postgresql-openai-release/actions/runs/50780427042) built the extension and tested Structured Query against a mock API on Linux with these Docker images. The checks cover SQL, foreign tables, HTTP request counts and access boundaries.
 
-The source checkout builds and installs postgresql_openai **0.4.7** and ai_fdw **0.2.0** with the corresponding server headers. These observations apply to Debian 13 on Linux x86-64.
+| PostgreSQL | Docker | CI |
+|---|---|---|
+| 17 | `postgres:17-trixie` | PASS |
+| 18 | `postgres:18.7-trixie` | PASS |
+| 19 | `postgres:19.0-trixie` | PASS |
 
-| PostgreSQL | Server package | Native source installation | v0.4.7 artifacts |
-|---|---|---|---|
-| 17.12 | `17.12-1.pgdg13+1` | Built and installed | Docker build context and SQL upgrade bundle |
-| 18.7 | `18.7-1.pgdg13+5` | Built and installed | Docker build context |
-| 19.0 | `19.0-2.pgdg13+1` | Built and installed | Docker build context |
+[Release assets](https://github.com/alexsis71/postgresql-openai-release/releases/tag/v0.4.9) support fresh installations only. The SQL ZIP omits the native library. The Docker archive contains build files. These checks do not establish native Windows or macOS support or assess a real model.
 
-PostgreSQL 19.0 is a stable upstream release. Builds on 18 and 19 require the compatibility changes in this checkout. The table covers the versions and platform listed. See the [PostgreSQL 19.0 release notes](https://www.postgresql.org/docs/release/19.0/) and [published extension assets](https://github.com/alexsis71/postgresql-openai-release/releases/tag/v0.4.7).
 
 ## Docker and CI
 

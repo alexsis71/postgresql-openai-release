@@ -61,6 +61,4 @@ behavior, including the `ai.enable_thinking` and `ai.reasoning_effort` settings.
 An unsupported mode or malformed mapping raises SQLSTATE `22023` before an
 HTTP request. The endpoint determines which native values it accepts.
 
-Install the SQL package and run
-`ALTER EXTENSION postgresql_openai UPDATE TO '0.4.7';` to upgrade. Existing
-profiles retain their settings. The release uses ai_fdw 0.2.0.
+Use a [fresh 0.4.9 installation](../README.md#installation).

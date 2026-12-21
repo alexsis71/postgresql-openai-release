@@ -1,4 +1,2 @@
-# The trusted verifier checks these files byte for byte.
-/synthetic_lab/schema/01_material.sql text eol=lf
-/examples/unified_skills/checks/*.json text eol=lf
-/examples/unified_skills/checks/*-fixture.sql text eol=lf
+/archive/0.4.7/examples/unified_skills/checks/*.json text eol=lf
+/archive/0.4.7/examples/unified_skills/checks/*-fixture.sql text eol=lf

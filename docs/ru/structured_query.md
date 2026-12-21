@@ -1,5 +1,7 @@
 # Structured Query Engine
 
+[English](../structured_query.md)
+
 Общий механизм извлечения структурированных данных из документов через LLM.
 Используется тремя интерфейсами: ai.llm_query_cursor, ai.llm_query и semantic foreign tables.
 
@@ -50,3 +52,5 @@ finish_reason, status, usage_id. Ключи, содержимое докумен
 отражают фактически разрешённую ссылку name@version (IR12). Требуемая JSON-схема валидируется до
 вызова модели (IR11); несовпадение column definition list с результатом SRF проверяется после
 генерации и стоит одного вызова. В READ ONLY Structured Query возвращает SQLSTATE `25006` до обращения к модели. Обычный EXPLAIN доступен. [Режим READ ONLY](read_only.md) Для семантических FT объявленный SERVER авторитетен (IR03).
+
+В [примере с накладными](../../examples/structured_query/README.ru.md) показаны настройка профиля, получение типизированных строк и контрольные итоги.

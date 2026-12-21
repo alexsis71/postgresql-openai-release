@@ -45,12 +45,18 @@ SELECT ai.import_artifact_text('demo-check','release-check.md',
 
 DO $check$
 BEGIN
-    IF (SELECT count(*) FROM ai.catalog_snapshot) <> 2
+    IF NOT EXISTS (
+           SELECT FROM ai.skill_binding b JOIN ai.skill s
+             ON (s.name, s.version) = (b.skill_name, b.skill_version)
+           WHERE b.target_schema = 'draft_author' AND b.target_function = 'warehouse_receipts'
+             AND b.skill_name = 'material-receipts' AND b.skill_version = 1
+             AND s.unified->>'object_kind' = 'function')
+       OR (SELECT count(*) FROM ai.catalog_snapshot WHERE schema_name='material') <> 1
        OR (SELECT sum(quantity) FROM material.operation
            WHERE warehouse_id=1 AND operation_type='receipt' AND status='posted'
              AND operation_date >= DATE '2026-03-01' AND operation_date < DATE '2026-04-01') IS DISTINCT FROM 22::numeric
        OR NOT EXISTS (SELECT FROM ai.search_knowledge('поступления материала','user','material',5)) THEN
-        RAISE EXCEPTION 'Demo catalog, seed data, or User RAG check failed';
+        RAISE EXCEPTION 'Demo Skill binding, catalog, seed data, or User RAG check failed';
     END IF;
 END
 $check$;

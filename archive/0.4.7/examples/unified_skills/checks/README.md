@@ -1,8 +1,10 @@
+> **Archive for 0.4.7. Commands require the full older checkout. Do not run these examples on 0.4.9.** [v0.4.7](https://github.com/alexsis71/postgresql-openai-release/tree/v0.4.7)
+
 # Independent verification of warehouse receipts
 
-[По-русски](README.ru.md)
+[По-русски](https://github.com/alexsis71/postgresql-openai-release/blob/v0.4.7/examples/unified_skills/checks/README.ru.md)
 
-The warehouse needs the quantity of posted receipts in kilograms for one warehouse and the half-open period `[start, end)`. Empty results return zero and null inputs return null. The synthetic schema, canonical seed and the formal Skill are installed by the [warehouse demo](../../../docs/developer_guide.md#2-quick-start). The [warehouse case study](../../../docs/developer_guide_case_study.md) also shows how to load, search and confirm domain knowledge.
+The warehouse needs the quantity of posted receipts in kilograms for one warehouse and the half-open period `[start, end)`. Empty results return zero and null inputs return null. The synthetic schema, canonical seed and the formal Skill are installed by the [warehouse demo](https://github.com/alexsis71/postgresql-openai-release/blob/v0.4.7/docs/developer_guide.md#2-quick-start). The [warehouse case study](https://github.com/alexsis71/postgresql-openai-release/blob/v0.4.7/docs/developer_guide_case_study.md) also shows how to load, search and confirm domain knowledge.
 
 Use the public checkout, Python 3.10+, Docker, a disposable demo PostgreSQL container with the release extensions available, and a model endpoint accessible from it. Commands below assume the container is `my-pg`. The installer provisions the synthetic author role and a schema-only catalog snapshot. The binding script publishes `material-receipts@2` with the original decisions and checks and pins the public fixture package by SHA-256. Run setup once.
 
@@ -18,7 +20,7 @@ docker exec my-pg psql -X -U postgres -d knowledge_layer_demo \
   -f /tmp/examples/release/configure_demo_model.sql
 ```
 
-For an authenticated provider, configure the model API key and only the authorized roles using the [release model setup](../../../docs/developer_guide.md#2-quick-start). Then pull the pinned PostgreSQL fixture image. The verifier runs it with networking disabled, takes the candidate from PostgreSQL, checks the package and fixture digests, and uses the committed independent expectations.
+For an authenticated provider, configure the model API key and only the authorized roles using the [release model setup](https://github.com/alexsis71/postgresql-openai-release/blob/v0.4.7/docs/developer_guide.md#2-quick-start). Then pull the pinned PostgreSQL fixture image. The verifier runs it with networking disabled, takes the candidate from PostgreSQL, checks the package and fixture digests, and uses the committed independent expectations.
 
 ```sh
 docker pull postgres@sha256:a77aa70e641402a21411b92b721c58d10f23b50ae5fdd2333efd22d166e1e5f7

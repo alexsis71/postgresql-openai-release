@@ -22,6 +22,4 @@ skip optional `ai.llm_usage` records in read-only transactions.
 ROLLBACK after an HTTP request reverses the PostgreSQL writes. The external service
 has already received the request, which the PostgreSQL transaction cannot undo.
 
-Install the 0.4.6 extension files and run
-`ALTER EXTENSION postgresql_openai UPDATE TO '0.4.6';` to upgrade from 0.4.5.
-Keep the existing `ai_fdw` 0.2.0 SQL and binary.
+Use a [fresh 0.4.9 installation](../README.md#installation).

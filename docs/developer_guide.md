@@ -1,31 +1,27 @@
-> **0.4.9:** [Current instructions](../README.md). The following material documents the workflow through 0.4.7.
-
-# Developer Guide — postgresql_openai 0.4.7
+# Developer guide · postgresql_openai 0.4.9
 
 [Русская версия](ru/developer_guide.md)
 
-The [standalone invoice demo](../examples/structured_query/README.md) and [warehouse verification package](../examples/unified_skills/checks/README.md) are available from this checkout.
-
-Developer guide: how to install the extension, connect a model, upload documents, publish a Skill, safely create SQL objects, and extract structured data from documents. All signatures are verified against `sql/install_*.sql` version 0.4.7. Starting from 0.3.x, all calls to external model APIs go through a unified transport `ai_fdw` 0.2.0 (FOREIGN SERVER + USER MAPPING); direct HTTP calls from `postgresql_openai` have been removed. HTTP egress is performed via a controlled libcurl path in `ai_fdw.so` (redirects are rejected), therefore **`ai_fdw.so` is mandatory for the transport**.
+Use a fresh database and the current main checkout for these examples. The original v0.4.9 source tag predates the warehouse demo fixes.
 
 See the [installation instructions](../README.md), [Unified Skills examples](../examples/unified_skills/skills.sql), and the [warehouse case study](developer_guide_case_study.md).
 
 See also [Structured Query](structured_query.md), the [security model](security_model.md), and the [migration guide](migration_guide.md).
 
-[Practical case from business request to verified SQL](developer_guide_case_study.md)
+[Warehouse walkthrough](developer_guide_case_study.md) · [Monthly report (Russian)](ru/grs_monthly_report.md)
 
 ## 1. What the extension does
 
-`postgresql_openai` is a PostgreSQL extension. See [tested versions](compatibility.md). It provides SQL access to an OpenAI-compatible API and builds a semantic contract layer on top of it. Simply put: the model responds and generates SQL inside the database, while domain rules and independent verification restrict what can be applied. Starting from 0.4.x, the extension also extracts structured data from unstructured documents: the model interprets the instruction, while PostgreSQL types, computes, and validates the structured result.
+PostgreSQL calls an OpenAI-compatible service for SQL generation, review and document extraction. PostgreSQL applies the resulting SQL and checks types. Developers verify domain results. See [compatibility](compatibility.md).
 
 Capabilities:
 
 - **Unified transport `ai_fdw`** — all calls to model APIs (complete / models / embeddings / diagnostics) use the libcurl transport in `ai_fdw`. The package retains `pgsql-http` as a compatibility dependency. The connection is defined by a FOREIGN SERVER, credentials are provided by a USER MAPPING for the effective role with a reference to a secure secret storage. `postgresql_openai` depends on `ai_fdw` and contains no direct HTTP calls. See [ai_fdw architecture](security_model.md).
 - **LLM client** (`ai.llm`, `ai.chat`) — response generation via the unified transport.
 - **Catalog and snapshots** — the model sees only the allowed schema context (`ai.catalog_snapshot`).
-- **SQL object generation** — `make_func`/`make_view` create the object immediately; `prepare_func`/`prepare_view` prepare a draft that is applied only after independent verification.
+- **SQL generation** — create unmanaged objects directly or prepare a draft for review.
 - **Structured Query** — table extraction from documents: `ai.llm_query_cursor` (dynamic schema), `ai.llm_query` (typed `SETOF record` for SELECT/JOIN), and semantic foreign tables. A common engine validates and types rows on the PostgreSQL side; the log is `ai.llm_query_run`. See [Structured Query Engine](structured_query.md).
-- **Unified Skills** — a registry of domain rules (`ai.skill`), bindings to goals (`ai.skill_binding`), and independent verification evidence (`ai.skill_verification`). Skills are also used during data extraction (source interpretation rules).
+- **Unified Skills** — immutable versions in `ai.skill` and assignments in `ai.skill_binding`.
 - **Knowledge Layer** — external documents (artifacts), full-text search, and knowledge suggestions (`ai.artifact*`, `ai.knowledge_chunk`, `ai.knowledge_proposal`).
 - **PostgreSQL RAG** — a corpus of official PostgreSQL documentation for generation and optimization (`ai.postgres_doc_chunk`, `ai.doc_embedding_profile`).
 
@@ -36,17 +32,16 @@ The core idea of the extension is to separate free-form creativity from controll
 | Path | When to Use | What Happens |
 | --- | --- | --- |
 | Direct (`make_*`) | Goals without a formal policy: demo objects, one-off tasks | The model generates SQL, and the object is created immediately |
-| Controlled (`prepare_*` → validation → `apply_draft`) | Goals with a formal Skill: production functions and views | A draft is saved, a trusted executor validates it, and application requires a current `PASS` |
+| Draft | Required for formal Skills | Inspect SQL and review findings, apply in a transaction and test before committing |
 
 The controlled path looks like this:
 
 ```text
-запрос → prepare_func/prepare_view → черновик (draft_id)
-       → scripts/unified_verify.py --draft <id> → свидетельство PASS
-       → apply_draft(<id>) → готовый объект
+prepare_func / prepare_view → check_draft_text → export_draft
+BEGIN → apply_draft → compare against expected results → COMMIT / ROLLBACK
 ```
 
-A domain fact can be **proposed** (`proposed`) or **confirmed** (`confirmed`). Decisions from the formal contract are additionally secured by an independent validation package. When changing such a decision, publish a new version of the Skill with the appropriate package and switch the binding — the old version will remain in the registry.
+A proposal becomes a confirmed decision only after explicit selection. Review by a model cannot establish correctness on data.
 
 ### 1.2 Separation of Processing Routes
 
@@ -54,7 +49,7 @@ SQL generation and data extraction from documents are different routes. Do not m
 
 | User Request | Route |
 | --- | --- |
-| Calculate material receipts based on DB data | `ai.prepare_view` / `ai.prepare_func` + independent SQL validation |
+| Calculate receipts from existing rows | Prepare SQL and compare the result with a reference query |
 | Create a calculation function | `ai.prepare_func` / `ai.make_func` |
 | Validate an existing function | `ai.review_function` |
 | Get a domain explanation | `ai.chat` + Knowledge + Skills |
@@ -63,7 +58,7 @@ SQL generation and data extraction from documents are different routes. Do not m
 | Regularly access external documents as a table | semantic FOREIGN TABLE |
 | Get available models | FDW `/models` (`ai.available_models`) |
 
-The controlled SQL generation path (`prepare_*` → validation → `apply_draft`) is described in 1.1 and scenarios 7.2–7.3. Data extraction from documents is covered in section 6.8 and scenario 7.7; it does not create SQL objects and does not require a `unified_verify.py` certificate, but it undergoes structural validation and typing on the PostgreSQL side.
+See sections 7.2–7.3 for draft generation and sections 6.8 and 7.7 for typed extraction.
 
 ### 1.3 How to Read This Guide
 
@@ -83,7 +78,7 @@ The controlled SQL generation path (`prepare_*` → validation → `apply_draft`
 
 The minimal path from a clean database to the first model response. Steps 1–4 are performed by the administrator, step 5 — by the working role.
 
-**Step 1. Install extensions.** The server requires `pgsql-http` for the same PostgreSQL version. Copy `ai_fdw.control`, `postgresql_openai.control`, and versioned SQL from the build packages to `$(pg_config --sharedir)/extension`, then in the target database (order matters: transport first):
+**Step 1.** Follow the [installation instructions](../README.md) to install server files. The next SQL block illustrates what the installer in step 2 does in the demo database. Skip this block if using that installer.
 
 ```sql
 CREATE EXTENSION ai_fdw CASCADE;        -- installs http (pgsql-http)
@@ -92,21 +87,21 @@ SELECT extname, extversion FROM pg_extension
 WHERE extname IN ('ai_fdw', 'postgresql_openai') ORDER BY extname;
 ```
 
-Expected result: `ai_fdw 0.2.0` and `postgresql_openai 0.4.7`. Updating an existing installation — `ALTER EXTENSION postgresql_openai UPDATE TO '0.4.7';` (backup first); profiles without `server_name` are automatically attached to FOREIGN SERVER. Details — in the [installation instructions](../README.md) and [migration guide](migration_guide.md). **Build and install `ai_fdw.so`** (`make -C c && make -C c install`, PGXS + libcurl-dev) before `CREATE EXTENSION ai_fdw`: HTTP transport and FDW Handler reside in this library; without it, ai_fdw installation fails before network access.
+Expected versions — `ai_fdw 0.2.0`, `postgresql_openai 0.4.9`.
 
 **Step 2. Deploy the demo database** (from the root of the release repository):
 
-```text
+```sh
 createdb knowledge_layer_demo
 psql -d knowledge_layer_demo -f examples/release/install_demo.sql
 psql -d knowledge_layer_demo -f examples/release/check_demo.sql
 ```
 
-`install_demo.sql` creates schemas `material`, `service`, `reporting`, `draft_author`, synthetic data, demo Skills, and catalog snapshots. `check_demo.sql` verifies the installation without calling the model and rolls back temporary records.
+The installer creates the material and draft_author schemas, eight operations, a catalog snapshot and the material-receipts@1 binding. The offline check verifies the 22 kg total, profile settings and knowledge search.
 
 **Step 3. Connect the model.** The API address must be accessible to the **PostgreSQL server**, not your client:
 
-```text
+```sh
 psql -d knowledge_layer_demo -v model_base_url="http://MODEL_HOST:8000/v1" -v model_id="MODEL_ID" -f examples/release/configure_demo_model.sql
 ```
 
@@ -116,12 +111,11 @@ The script registers profile `knowledge_demo` and enables `knowledge_text` for i
 
 ```sql
 SELECT * FROM ai.check_environment();
-GRANT SELECT ON ai.llm_usage TO knowledge_author;
 ```
 
 Expected result: five rows (`http_available`, `http_installed`, `model_profiles`, `catalog_snapshots`, `embedding_profile`) with `ok = true` for the first four. `embedding_profile` may be `false` — then hybrid documentation search works as regular full-text search.
 
-The grant completes the demo role setup for `INSERT … RETURNING id` on the usage journal. The demo role lacks EXECUTE on `ai.check_environment(boolean)`. If you are connected as `knowledge_author`, proceed to the model check in step 5.
+The installer already grants SELECT on the usage ID for INSERT … RETURNING. Keep the rest of the journal private.
 
 **Step 5. Make the first call** in session `knowledge_author`:
 
@@ -151,13 +145,11 @@ A short glossary. These terms appear in all sections.
 | Catalog | Schema metadata (tables, columns, types) that the model sees during generation |
 | Catalog Snapshot | A fixed copy of the catalog (`ai.catalog_snapshot`). Created by `ai.init_catalog`. Required for Skills with `requires_snapshot` and for discrepancy checks |
 | Skill | A published version of domain rules: description, instructions, catalog objects, SQL examples. Name in kebab-case, version is an integer. Reference format `name@version` |
-| Formal Skill (Unified) | Skill with fields `unified` and `verification`: mandatory decisions, confirmed facts, and a link to an independent verification package |
+| Formal Skill | A Skill with a `unified` contract, mandatory decisions and confirmed facts |
 | Binding | A record in `ai.skill_binding`: which Skill version is active for a schema or a specific object. Exact binding takes precedence over schema-level binding; one formal Skill per target |
 | Fact | A domain decision in a Skill. `proposed` is a draft proposal, `confirmed` is confirmed knowledge (maximum one per decision in scope) |
 | Draft | A record in `ai.generation_draft`: generated SQL with status `prepared`. Applied via `apply_draft`, rejected via `invalidated` |
-| Independent Verification | A trusted executor (`scripts/unified_verify.py`) compares the draft with the verification package and writes a certificate to `ai.skill_verification` |
-| Certificate | A record with `subject_sha256` (DDL + policies fingerprint), verdict, and list of checks. `PASS` is valid only as long as the DDL and binding remain unchanged |
-| Managed Target | An object to which a formal Skill is bound. For it, `apply_draft` requires an up-to-date `PASS` |
+| Contract | `ai.describe_contract` shows requirements and origin for a function or view, including manually created objects |
 | Artifact (Material) | An external document in `ai.artifact` with versions (`ai.artifact_version`). The owner manages access for the reader and the model |
 | User RAG | Search over user materials. Enabled by `ai.knowledge_rag = on`, the profile must have `knowledge_text`, the material owner must allow passing it to the model |
 | System RAG | Search over the technical corpus: PostgreSQL documentation and schema objects. Selected separately from User RAG |
@@ -168,19 +160,12 @@ A short glossary. These terms appear in all sections.
 
 ### 4.1 Delivery Options
 
-- **Extension**: files `extension/ai_fdw.control`, `extension/postgresql_openai.control` and versioned SQL from build packages — in `$(pg_config --sharedir)/extension`, then `CREATE EXTENSION ai_fdw CASCADE; CREATE EXTENSION postgresql_openai;` (requires `pgsql-http` of the same PostgreSQL version; `ai_fdw` pulls it in via cascade). Update — `ALTER EXTENSION postgresql_openai UPDATE TO '<версия>';` with automatic profile attachment to servers. Order and dependencies: `postgresql_openai → ai_fdw → http`, no circular dependencies.
-- **C-library `ai_fdw.so` (mandatory)**: controlled libcurl HTTP transport and read-only FDW Handler are built from `c/` (PGXS + libcurl-dev) and installed as `ai_fdw.so` (`make -C c && make -C c install`). Without it, `CREATE EXTENSION ai_fdw` fails before network access; NO HANDLER mode without HTTP is not supported. In the source repository, `scripts/build_ai_fdw.py` builds the SQL package. Use `--upgrade-from` to include an upgrade script.
-- **Script-based installation from the development repository** uses the development build scripts. For this public checkout, use the [extension installation instructions](../README.md#installation).
-- **Adoption** of script-based installation as an extension — `sql/adopt_script_install.sql` according to the manifest `sql/gen_adoption_manifest.sql`; verification — `sql/check_extension_adoption.sql`.
-- **Extension package** is built by `scripts/build_extension.py` from a fixed commit.
+Install pgsql-http, the matching `ai_fdw.so` and both pairs of control and SQL files. `CREATE EXTENSION ai_fdw CASCADE` creates the required http extension if absent. Then create postgresql_openai.
 
-### 4.2 Demo Database and Test Environments
+Use a new database. See [installation options](../README.md) and [the warehouse example](developer_guide_case_study.md).
 
-Demo database: `examples/release/install_demo.sql` (schemas `material`, `service`, `reporting`, `draft_author`, seeds, demo Skills, catalog snapshots), `check_demo.sql`, `configure_demo_model.sql` (profile `knowledge_demo`). Demo roles: `knowledge_author` (LOGIN) and `knowledge_reader` (NOLOGIN); privileges — `examples/knowledge_layer/grant_interactive_demo.sql`, `grant_material_demo.sql`, `interactive_test_grants.sql`.
+For a demo database installed from release files, use profile `knowledge_demo` — it is created by [configure_demo_model.sql](../examples/release/configure_demo_model.sql).
 
-For a demo database installed from release files, use profile `knowledge_demo` — it is created by [configure_demo_model.sql](../examples/release/configure_demo_model.sql). Profile `knowledge_demo_flash_next` is configured separately on the live stand `knowledge_layer` (port 55425, see [INTERACTIVE.md](developer_guide_case_study.md)); it is not included in the release delivery.
-
-Research stand `synthetic_lab/` (port 5433, database `semantic_lab`) is intended for domain reconnaissance and demonstrations; the isolated executor is `benchmark/synthetic/run.py`. Stand results are observations, not approved contract expectations.
 
 ### 4.3 Session Settings (GUC)
 
@@ -234,9 +219,8 @@ After restoring from a logical dump, keys and their role lists are reconfigured:
 
 | Object | Content |
 | --- | --- |
-| `ai.skill` | Published versions: `name` (`^[a-z0-9]+(-[a-z0-9]+)*$`), `version`, `description`, `instructions`, `catalog_objects[]`, `sql_examples` (jsonb array), `requires_snapshot`; extended Unified layers carry `unified` and `verification` fields in the published JSON |
+| `ai.skill` | `name`, `version`, `description`, `instructions`, `catalog_objects`, `sql_examples`, `requires_snapshot`, `extensions`, `unified`, `proposed_facts`, `confirmed_knowledge` |
 | `ai.skill_binding` | Which version is active for an object: `target_schema`, `target_function` (empty — entire schema), `skill_name`, `skill_version`. Exact binding takes precedence over schema-level; one formal Skill per target |
-| `ai.skill_verification` | Trusted executor attestation for a draft: `subject_sha256`, `verdict` (`PASS`/`FAIL`/`INCONCLUSIVE`/`UNSUPPORTED`/`ERROR`), `checks[]`. The author role reads but does not write |
 | `ai.interactive_skill_draft` | Drafts of text wrapper Skills: `owner_oid`, `draft` (jsonb) |
 
 ### 5.4 SQL Object Generation
@@ -244,7 +228,7 @@ After restoring from a logical dump, keys and their role lists are reconfigured:
 | Object | Content |
 | --- | --- |
 | `ai.function_generation` | Generation history: target, `signature`, `ddl`, `assumptions`, generator provenance (`generator_profile`, `generator_model`, `generator_prompt_sha256`, `catalog_sha256`), `applied_skills[]`, `review` |
-| `ai.generation_draft` | Draft: `object_kind` (`function`/`view`), target, `ddl`, `status` (`prepared` → `applied`; `invalidated`), `schema_fingerprints`, `catalog_selection`, `documentation_sources`, `report_contract`, link to `generation_id`. For a managed target, `apply_draft` requires a current `PASS` based on exact DDL and current binding |
+| `ai.generation_draft` | SQL, review, schema and Skill fingerprints, status and generation ID. Application checks integrity and current requirements. |
 
 ### 5.5 Dialog
 
@@ -270,10 +254,9 @@ All Knowledge Layer tables are under RLS; access to the source, fragments, and p
 
 ### 5.7 Roles
 
-- `knowledge_author` — working author: dialogs, drafts, materials, text wrappers; reads evidence, does not write it.
+- `knowledge_author` creates drafts and manages conversations and documents.
 - `knowledge_reader` — reading available materials and statuses in the demo. Reprocessing remains with the author.
 - Administrator (`postgres`) — profiles, keys, snapshots, installation.
-- Trusted executor — external role/process `scripts/unified_verify.py`, writes `ai.skill_verification`.
 
 ### 5.8 Structured Query and Transport
 
@@ -338,7 +321,7 @@ ai.explain_generation(p_object text)
                   signature text, description text, applied_skills text[], review jsonb)
 ai.search_postgres_docs(p_query text) RETURNS jsonb
 ```
-`init_catalog` captures schema metadata and returns a snapshot ID. Sample rows are passed only from objects specified in `p_samples` (no more than 8 tables, `p_sample_rows` from 1 to 5). A snapshot is mandatory for Skills with `requires_snapshot`. `catalog_drift` compares the schema with the latest snapshot; in case of divergence, an independent check may return `INCONCLUSIVE`. `explain_generation` displays the latest function generation by full signature (a trailing `RETURNS ...` is allowed) or views by `схема.имя`.
+`init_catalog` captures schema metadata and returns a snapshot ID. Sample rows are passed only from objects specified in `p_samples` (no more than 8 tables, `p_sample_rows` from 1 to 5). A snapshot is mandatory for Skills with `requires_snapshot`. `catalog_drift` compares the schema with the latest snapshot; if the schema changed, review the differences and refresh the snapshot before preparing another draft. `explain_generation` displays the latest function generation by full signature (a trailing `RETURNS ...` is allowed) or views by `schema.name`.
 
 ### 6.3 Function and View Generation
 
@@ -358,7 +341,7 @@ ai.apply_draft(p_draft_id bigint)
 ai.export_candidate(p_generation_id bigint) RETURNS TABLE(candidate_sql text, provenance jsonb)
 ai.export_draft(p_draft_id bigint)         RETURNS TABLE(candidate_sql text, provenance jsonb)
 ```
-`make_*` create the object immediately for targets without a formal policy. For managed targets, use `prepare_*`. If the request is ready for generation, `prepare_*` returns a draft ID and preserves SQL provenance information. When `needs_clarification` or `conflict` occurs, the ID equals `NULL`: status and reasons are available in `assumptions` and in text wrappers. For a managed target, `apply_draft` requires a current `PASS` for the exact SQL and current binding; without evidence, `verification_required` is returned. `export_*` return the SQL and its provenance data.
+Use prepare for formal Skills. Inspect a non-null draft ID before applying it. If preparation stops, resolve the conflict or supply missing requirements.
 
 ### 6.4 Review and Optimization
 
@@ -372,9 +355,9 @@ ai.optimize_query_with_context(p_query text, p_goal text, p_profile text,
                                p_function regprocedure)
     RETURNS TABLE(plan jsonb, advice text, profile text, model text,
                   applied_skills text[], documentation_sources jsonb,
-                  knowledge_sources jsonb, requires_independent_verification boolean)
+                  knowledge_sources jsonb)
 ```
-`review_function` performs a static LLM review of the definition (verdict `pass`/`needs_changes`/`ambiguous`, findings, logic) plus a separate field for independent verification evidence: the current `PASS` is displayed only when the definition, contract, and evidence match. `optimize_query*` return recommendations for preliminary EXPLAIN (estimated plan, without executing the query); the variant with an explicit signature connects the domain Skill and the mandatory independent verification flag.
+Model review analyzes the definition. Optimization returns an estimated plan and advice. Check any change on data.
 
 ### 6.5 LLM and Dialogues
 
@@ -384,8 +367,11 @@ ai.llm(p_system text, p_user text, p_profile text DEFAULT NULL,
     RETURNS TABLE(answer text, model text, profile text, finish_reason text,
                   prompt_tokens integer, completion_tokens integer, total_tokens integer,
                   latency_ms integer, applied_skills text[])
-ai.llm_with_context(... те же аргументы ...)
-    RETURNS TABLE(..., knowledge_sources jsonb)
+ai.llm_with_context(p_system text, p_user text, p_profile text DEFAULT NULL,
+       p_history jsonb DEFAULT '[]', p_skills text[] DEFAULT '{}')
+    RETURNS TABLE(answer text, model text, profile text, finish_reason text,
+                  prompt_tokens integer, completion_tokens integer, total_tokens integer,
+                  latency_ms integer, applied_skills text[], knowledge_sources jsonb)
 ai.chat(p_conversation_id uuid, p_user text, p_system text DEFAULT NULL,
         p_profile text DEFAULT NULL, p_skills text[] DEFAULT '{}')
     RETURNS TABLE(answer text, model text, profile text, finish_reason text,
@@ -408,9 +394,13 @@ public.llm(p_system text, p_user text, p_profile text DEFAULT NULL,
 ```sql
 ai.draft_skill(p_conversation_id uuid, p_name text, p_schema text DEFAULT NULL,
                p_profile text DEFAULT NULL) RETURNS jsonb
+ai.formalize_skill(p_draft jsonb, p_domain text, p_scope text, p_kind text,
+     p_confirm text[], p_required text[] DEFAULT NULL, p_attributes jsonb DEFAULT '{}',
+     p_source_key text DEFAULT 'source') RETURNS jsonb
+ai.describe_contract(p_object text) RETURNS jsonb
 ai.publish_skill(p_draft jsonb, p_version integer DEFAULT 1) RETURNS text   -- 'name@version'
 ```
-`draft_skill` assembles a draft from the dialogue and catalog: it returns `proposed_facts`, identified conflicts, and missing decisions. All proposed facts require explicit human confirmation. `publish_skill` publishes the full JSON version; multiple confirmed values for a single decision within a scope are rejected. Binding is a record in `ai.skill_binding` (trusted operation). Text variants: `ai.draft_skill_text`, `ai.publish_skill_text` (the draft is stored in `ai.interactive_skill_draft`).
+Review the decisions and sources returned by `ai.draft_skill`. Formalization, publishing and binding are separate operations.
 
 ### 6.7 Knowledge Layer
 
@@ -466,13 +456,14 @@ ai.llm_query(p_instruction text, p_document_ids bigint[], p_profile text,
 ```
 
 `llm_query_cursor` — a dynamic schema determined by the instruction and the model. Validation and typing of all rows complete before the cursor is opened; there are no repeated LLM calls during `FETCH`. The cursor lives within a single transaction: use explicit `BEGIN`/`COMMIT`; with autocommit and connection pools, the cursor closes along with the transaction. `llm_query` — a typed result: the required schema (`schema jsonb`) is passed to the model **before generation**, the caller specifies a consistent column definition list (`AS t(...)`); an incompatible schema is rejected. Both functions `VOLATILE` / `PARALLEL UNSAFE` (access to an external API). The profile must be attached to a FOREIGN SERVER (`server_name`); documents are read with RLS applied.
+Use the separate [invoice demo](../examples/structured_query/README.md) for the next queries. Run them as its setup role.
 
 ```sql
 -- Dynamic cursor (the instruction determines the schema)
 BEGIN;
 SELECT ai.llm_query_cursor(
   p_instruction  => 'Extract the line items, quantities, and units of measure.',
-  p_document_ids => ARRAY[101,102]::bigint[], p_profile => 'unified_demo') AS cursor_name \gset
+  p_document_ids => ARRAY[201,202]::bigint[], p_profile => 'invoice_demo') AS cursor_name \gset
 FETCH ALL FROM :"cursor_name";
 COMMIT;
 
@@ -480,24 +471,24 @@ COMMIT;
 SELECT material, unit, SUM(quantity) AS total_quantity
 FROM ai.llm_query(
   p_instruction  => 'Extract the line items.',
-  p_document_ids => ARRAY[101,102]::bigint[], p_profile => 'unified_demo',
-  p_schema       => '[{"name":"material","type":"text"},{"name":"quantity","type":"numeric"},{"name":"unit","type":"text"}]'::jsonb)
-  AS t(material text, quantity numeric, unit text)
+  p_document_ids => ARRAY[201,202]::bigint[], p_profile => 'invoice_demo',
+  p_schema       => '[{"name":"document_id","type":"bigint"},{"name":"material","type":"text"},{"name":"quantity","type":"numeric"},{"name":"unit","type":"text"}]'::jsonb, p_skill => 'invoice-items@1')
+  AS t(document_id bigint, material text, quantity numeric, unit text)
 GROUP BY material, unit;
 ```
 
 Semantic foreign tables use the same engine (`resource 'structured_query'`): the document source is fixed (`source`), the schema is taken from the table definition, and interpretation rules are defined by the Skill. Extraction is one-time; with `ReScanForeignScan` and unchanged parameters, rows are reused (without re-invoking the model). Projection/filter pushdown, persistent caching, and parallel scanning are not implemented. A full FDW Handler requires a built `ai_fdw.so`.
 
 ```sql
-CREATE FOREIGN TABLE ai.invoice_items (document_id bigint, material text, quantity numeric, unit text)
-  SERVER llm_unified_demo
-  OPTIONS (resource 'structured_query', source 'demo_invoices', profile 'unified_demo', skill 'invoice-items@1');
+-- setup.sql already created ai.invoice_items.
 SELECT material, unit, SUM(quantity) FROM ai.invoice_items GROUP BY material, unit;
 
--- Foreign table for /models (structured provider data, no model generation)
+-- Optional in the disposable demo. Roll back this extra table after listing models.
+BEGIN;
 CREATE FOREIGN TABLE ai.available_models (id text, object text, created bigint, owned_by text)
-  SERVER llm_unified_demo OPTIONS (resource 'models');
-SELECT id FROM ai.available_models WHERE id LIKE 'qwen%';
+  SERVER invoice_demo_api OPTIONS (resource 'models');
+SELECT id FROM ai.available_models ORDER BY id;
+ROLLBACK;
 ```
 
 Transport functions `ai_fdw` (all HTTP calls are centralized here):
@@ -535,9 +526,9 @@ SELECT ai.set_model_api_key('warehouse_cloud', CAST(:api_key AS text),
        ARRAY['knowledge_author'::regrole]);
 ```
 
-Parameter logging settings, the psql variant with `\bind`, and the rotation order are described in the [API key guide](security_model.md#secrets-ir01). If the profile must use custom materials, the administrator enables `knowledge_text` for this profile. The owner separately permits the transfer of the required materials to the model.
+See [secret handling](security_model.md#secrets-ir01). Enable `knowledge_text` for the profile and obtain permission from the document owner before sending material.
 
-Select the profile in the author's session. For the demo database installed from release files, substitute `knowledge_demo` in both `SET` commands below. It is created by the script [configure_demo_model.sql](../examples/release/configure_demo_model.sql). The `knowledge_demo_flash_next` profile is configured separately on the live stand `knowledge_layer`. The example below uses `warehouse_cloud`, created in this section.
+For the warehouse demo set both profiles to `knowledge_demo`. The next example assumes you configured `warehouse_cloud`.
 
 ```sql
 SET ai.model_profile = 'warehouse_cloud';
@@ -545,7 +536,7 @@ SET ai.reviewer_profile = 'warehouse_cloud';
 SET ai.knowledge_rag = on;
 
 SELECT answer, model, finish_reason FROM ai.llm(NULL, 'Reply with one word: ready.');
-SELECT ai.create_conversation('Учёт материалов') AS conversation_id;
+SELECT ai.create_conversation('Materials accounting') AS conversation_id;
 ```
 
 In DBeaver, pass the returned UUID from the dialog to `:conversation_id` via the parameters window:
@@ -557,7 +548,7 @@ SELECT ai.chat_text(CAST(:conversation_id AS uuid), 'How are materials tracked i
 In psql, the ID can be saved without manual copying:
 
 ```sql
-SELECT ai.create_conversation('Учёт материалов') AS conversation_id \gset
+SELECT ai.create_conversation('Materials accounting') AS conversation_id \gset
 SELECT ai.chat_text(:'conversation_id'::uuid, 'How are materials tracked in the database?');
 ```
 
@@ -575,7 +566,7 @@ FROM ai.make_func('draft_author.count_warehouses_demo',
 
 Expected result: one row with the signature, ready DDL, and assumptions; the function is already created in the database.
 
-**Managed path** (recommended for goals with a formal Skill): `prepare → независимая проверка → apply_draft`.
+**Formal Skill.** Always prepare a draft.
 
 For a new goal, omit `p_replace`. If `draft_author.warehouse_receipts` already exists, pass `p_replace => true`. Take the number `draft_id` from the generator's response.
 
@@ -587,42 +578,18 @@ SELECT draft_id, ddl, assumptions, review FROM ai.prepare_func(
 
 What to look for in the response:
 
-- `draft_id` is not `NULL` — the draft is ready, proceed to verification.
+- Non-null `draft_id` identifies the draft to inspect.
 - `draft_id` equals `NULL` — generation stopped (`needs_clarification` or `conflict`). Read the clarification in `assumptions` or use `ai.prepare_func_text`: it prints the reasons and missing decisions. A request "including drafts" contradicts the `posted` filter in the demo Skill — this is an expected conflict, not a failure.
 - `review` — the LLM review verdict (`pass`/`needs_changes`/`ambiguous`) and findings. This is not an independent check.
-
-In the source repository, the trusted executor checks exactly the draft. Substitute the container name, database, and actual numeric ID:
-
-```powershell
-$draftId = Read-Host 'ID черновика'
-python -B scripts/unified_verify.py --container my-pg --database knowledge_layer_demo --draft $draftId
-```
-
-Expected result: JSON with the verdict and the result of each property; with `PASS`, the evidence is recorded in `ai.skill_verification`. Verdicts: `PASS` (all checks passed), `FAIL` (expected/actual value), `INCONCLUSIVE` (e.g., catalog discrepancy with the snapshot — update `init_catalog` and retry), `UNSUPPORTED` (admission denied), `ERROR` (preparation/execution failure).
-
-In DBeaver, substitute the ID in both calls. In psql, use the numeric value of this same draft. Applying a managed object requires a current `PASS`.
-
-```sql
-SELECT ai.check_draft_text(CAST(:draft_id AS bigint));
-SELECT * FROM ai.apply_draft(CAST(:draft_id AS bigint));
-```
-
-After applying the draft, run this provenance query in the administrator session:
-
-```sql
-SELECT * FROM ai.explain_generation('draft_author.warehouse_receipts(integer,date,date)');
-```
-
-`check_draft_text` prints the evidence status: `not configured` (no binding), `stale draft or Skill` (DDL or binding changed), `awaiting trusted evidence` (check not started), `invalid PASS evidence` (evidence does not cover all checks), or the verdict itself. `apply_draft` without a valid `PASS` will return status `verification_required`. After successful application, `explain_generation` will show the last generation with provenance.
-
+Continue with the inspection and transaction in [steps 2 and 3](developer_guide_case_study.md). Use the returned ID as `wh_draft_id` in psql. Do not generate a second draft.
 ### 7.3 Creating a View
 
 ```sql
 SELECT draft_id, ddl, assumptions, review FROM ai.prepare_view(
-    'draft_author.completed_by_type', 'Show the number of completed services by service type.');
+    'draft_author.posted_by_warehouse', 'Sum posted receipt quantity by warehouse_id from material.operation.');
 ```
 
-Check the returned `draft_id` via `unified_verify.py --draft`, then call `ai.apply_draft` with the same ID. The view has no call parameters. To check an already published view, use `--view схема.имя`.
+Inspect the draft, apply in a transaction and compare the totals with 22 and 18 kg for March if you restrict the query to March. Across all dates the totals are 25 and 18 kg.
 
 For a simple goal without a formal Skill, you can create the view immediately:
 
@@ -652,14 +619,14 @@ Expected result: the variable `artifact_id` contains the UUID of the new documen
 
 ```sql
 SELECT ai.import_artifact_text('guide', 'warehouse-notes.md',
-    convert_to('Поступления материала учитываются в килограммах.', 'UTF8'),
+    convert_to('Material receipts are recorded in kilograms.', 'UTF8'),
     'material', 'operation');
-SELECT source, excerpt FROM ai.search_knowledge('поступления материала', 'user', 'material', 5);
+SELECT source, excerpt FROM ai.search_knowledge('material receipts', 'user', 'material', 5);
 ```
 
 Expected result: the wrapper prints the path, UUID, version, and processing status; search returns fragments with relevance scores. Re-uploading the same content by the same owner in the same package is recognized as a duplicate (`already uploaded`).
 
-If the document was uploaded via `add_artifact`, bind it and build the index separately. The example continues the upload via `\lo_import` in psql:
+If the document was uploaded via `add_artifact`, bind it and build the index separately. The sample file is in Russian, so the search query uses Russian terms. The example continues the upload via `\lo_import` in psql:
 
 ```sql
 SELECT ai.bind_artifact(:'artifact_id', 'material', 'operation');
@@ -682,19 +649,11 @@ SELECT ai.process_artifact(:'artifact_id');
 
 Expected result: status `ready`, the result contains `observations` (model observations) and separately `interpretations` (hypotheses). Without permitted model access, the status will remain `requires_vision`.
 
-**Batch loading a directory** from the source repository in PowerShell 7:
-
-```powershell
-./examples/knowledge_layer/load_directory.ps1 `
-  -Directory examples/knowledge_layer/materials -Batch sample-materials `
-  -Container unified-skills-pg -Schema material
-```
-
 **New version of the same document** via psql. Save `artifact_id` from the first upload and check the current value of `latest_version` via `ai.artifact_status`. The example expects version 1.
 
 ```sql
 SELECT ai.add_artifact('warehouse-method.md',
-    convert_to('Официальные поступления материала учитываются в килограммах.', 'UTF8'),
+    convert_to('Official receipts are recorded in kilograms.', 'UTF8'),
     p_artifact_id => :'artifact_id'::uuid, p_expected_version => 1);
 SELECT ai.process_artifact(:'artifact_id'::uuid);
 ```
@@ -706,7 +665,7 @@ Expected result: a receipt with `version = 2`. If the latest version has changed
 **S1. Simple Skill from a Dialogue.** Example for psql. Verify the Skill project and reconcile facts before publication.
 
 ```sql
-SELECT ai.create_conversation('Учёт поступлений') AS conversation_id \gset
+SELECT ai.create_conversation('Warehouse receipts') AS conversation_id \gset
 SELECT answer FROM ai.chat(:'conversation_id'::uuid,
   'An official warehouse receipt has operation_type=receipt and status=posted. The unit for quantity is kilograms.');
 SELECT ai.draft_skill(:'conversation_id'::uuid, 'warehouse-notes', 'material') AS skill_draft \gset
@@ -721,72 +680,24 @@ SELECT ai.publish_skill(:'skill_draft'::jsonb);
 
 Expected result: string `warehouse-notes@1`. Proposed facts remain drafts until explicitly confirmed.
 
-**S2. Formal Version of Unified Skill.** Full work declarations are located in the [demo SQL](../examples/unified_skills/skills.sql). Below is a fragment of the structure. Publication requires all mandatory decisions and a valid SHA-256 package hash. `anchors` and `clauses` are optional.
-
-```jsonc
-{
-  "name": "material-receipts",
-  "description": "...",
-  "instructions": "...",
-  "catalog_objects": ["material.operation"],
-  "sql_examples": [],
-  "requires_snapshot": true,
-  "unified": {
-    "domain": "material",
-    "scope": "warehouse_receipts",
-    "object_kind": "function",
-    "required": ["source", "entity", "measure", "aggregate", "status", "unit",
-                 "join", "date", "bounds", "empty", "null",
-                 "argument_types", "return_type", "operation"],
-    "anchors": ["посчитай официальные поступления по складу за период"],
-    "clauses": { "включая черновики": { "status": "all" } },
-    "facts": [
-      { "id": "warehouse_receipts.measure", "decision": "measure", "value": "quantity",
-        "scope": { "domain": "material", "scope": "warehouse_receipts" },
-        "version": 1, "status": "confirmed", "source": "synthetic_lab/schema/01_material.sql" }
-    ],
-    "attributes": { "null_input": "STRICT", "volatility": "STABLE", "security": "INVOKER" }
-  },
-  "verification": { "package": "material-receipts", "sha256": "<64 hex>" }
-}
-```
-
-- `facts[].status`: `confirmed` — confirmed knowledge (maximum one per decision in the domain; otherwise publication is rejected), `proposed` — draft proposal.
-- `verification.package` references a trusted verification package (example — `examples/unified_skills/checks/material-receipts.json`: `decisions`, `fixtures[]` with SHA-256, `shape`, `arguments`, `result`). The package must include properties P4b and P6; its scope changes only with a new Skill version.
-
-Binding to a new target (trusted operation). In the demo database, the binding of `material-receipts@1` to `draft_author.warehouse_receipts` has already been created by the installer.
+**S2. Formal Skill.** Review the source key, confirmed decision keys and mandatory subset before using this psql template. Supply arrays in PostgreSQL text format, for example `{source,measure}`, using actual keys from the draft.
 
 ```sql
-INSERT INTO ai.skill_binding (target_schema, target_function, skill_name, skill_version)
-VALUES ('draft_author', 'warehouse_receipts', 'material-receipts', 1);
+SELECT ai.formalize_skill(:'skill_draft'::jsonb, 'material', 'warehouse_summary',
+  'function', :'confirm_keys'::text[], p_required => :'required_keys'::text[],
+  p_source_key => :'source_key') AS reviewed \gset
+SELECT jsonb_pretty(:'reviewed'::jsonb);
 ```
 
-To change the formal contract, publish a new version with agreed `unified.facts` and the corresponding verification package. Then switch the binding. The old version remains in the registry.
-
-**S3. Knowledge from Materials (Knowledge Layer):**
+Publish only after review. If you already published version 1 above, use version 2. A role authorized to edit bindings must assign the new version separately. This example uses a new target.
 
 ```sql
-SELECT ai.draft_skill_from_artifacts('material-receipts', ARRAY[:'artifact_id'::uuid], 1) AS proposal \gset
-SELECT jsonb_pretty(:'proposal'::jsonb);
-SELECT :'proposal'::jsonb->>'proposal_id' AS proposal_id \gset
+SELECT ai.publish_skill(:'reviewed'::jsonb, 2);
+INSERT INTO ai.skill_binding(target_schema, target_function, skill_name, skill_version)
+VALUES ('draft_author', 'warehouse_summary', 'warehouse-notes', 2);
 ```
 
-Expected result: JSON containing `proposal_id`, `base_version`, numbered `suggestions` and `missing_knowledge`. Save `proposal_id` from the response and verify the proposals. The next call publishes proposal ID 1 as draft knowledge and requires explicit owner consent for disclosure. Changing a confirmed rule undergoes separate approval and verification.
-
-```sql
-SELECT ai.publish_skill(
-    ai.accept_knowledge_proposals(:'proposal_id'::uuid, ARRAY[1], true),
-    2);
-```
-
-Expected result: string `material-receipts@2`. The call is rejected if the base Skill version has changed, if you are not the owner of all source materials, or if `p_disclose` is not `true`.
-
-**S4/S5. Verification of an Existing Object** (LLM not required):
-
-```powershell
-python scripts/unified_verify.py --container my-pg --database knowledge_layer_demo --function 'draft_author.warehouse_receipts(integer,date,date)'
-python scripts/unified_verify.py --container my-pg --database knowledge_layer_demo --view 'draft_author.completed_by_type'
-```
+For a complete working definition, inspect the installed `material-receipts@1` and the monthly report walkthrough.
 
 **Usage in Dialogue and Generation.** In `chat` and `llm`, you can pass `p_skills => ARRAY['material-receipts@1']`. `prepare_*` uses the target binding from `ai.skill_binding`. `draft_skill_from_artifacts` receives the Skill name and, when augmenting an existing Skill, an explicit `p_base_version`.
 
@@ -794,7 +705,7 @@ python scripts/unified_verify.py --container my-pg --database knowledge_layer_de
 
 ```sql
 BEGIN READ ONLY;
-SELECT plan, advice, documentation_sources, requires_independent_verification
+SELECT plan, advice, documentation_sources, knowledge_sources
 FROM ai.optimize_query_with_context(
     'SELECT draft_author.warehouse_receipts(1, DATE ''2026-03-01'', DATE ''2026-04-01'')',
     'Assess the plan and propose a change that preserves the measure, filters, and boundaries.',
@@ -805,10 +716,10 @@ COMMIT;
 SELECT draft_id, ddl FROM ai.prepare_func('draft_author.warehouse_receipts',
     'Preserve the total of official receipts for the warehouse and the interval [start, end). Move the filtering into the eligible CTE.',
     true);
--- Then verify draft_id independently and run apply_draft.
+-- Repeat the inspection and transaction from section 7.2.
 ```
 
-The optimizer changes nothing in the database: it returns an estimated plan and recommendations. The `requires_independent_verification = true` flag indicates that applying the change is possible only via the managed path described in 7.2.
+Advice does not change the function. Compare results and plans before accepting a replacement.
 
 ### 7.7 Extracting Data from Documents (Structured Query)
 
@@ -824,8 +735,8 @@ The [standalone invoice demo](../examples/structured_query/README.md) sets up th
 | `Access denied to authenticated model profile` | the role must have the necessary privileges on the SQL API and be allowed for the specific profile |
 | `Authenticated model request failed` | network availability from the PostgreSQL server and trust in the HTTPS certificate |
 | `finish_reason: length` | generation limit in the profile and request format. For models with thinking, account for reasoning tokens if the provider includes them in the limit |
-| `verification_required` | perform an independent check for the current draft ID and verify the result via `ai.check_draft_text` |
-| Transport connection failed (08006) | the model endpoint is unavailable **from the PostgreSQL server** (network/address). Check `ai_fdw.diagnostics('<сервер>')`; this is a network restriction, not a code defect. There is no hidden fallback to the previous route |
+| `invalidated` | Inspect `detail`, reconcile changed requirements or schema and prepare a fresh draft |
+| Transport connection failed (08006) | the model endpoint is unavailable **from the PostgreSQL server** (network/address). Check `ai_fdw.diagnostics('<server>')` and inspect the server configuration and network path |
 | No USAGE / allowed mapping | the role must have `USAGE ON FOREIGN SERVER` and USER MAPPING (or an explicit `allow_public_mapping=true` server). Check the effective role after `SET ROLE` |
 | Result schema mismatch | for `ai.llm_query`, the model returned a schema different from the required one (`schema jsonb`), or the column definition list is incompatible. Align `schema` and `AS t(...)` |
 | Truncated model response | `finish_reason ≠ stop` — the response was rejected as incomplete; increase the profile's `max_tokens` |
@@ -835,7 +746,7 @@ The [standalone invoice demo](../examples/structured_query/README.md) sets up th
 
 | Message | Cause and Action |
 | --- | --- |
-| `Unknown model profile: <имя>` | profile is not registered or the name in `SET`/`p_profile` differs. Check `SELECT profile FROM ai.model_profile` |
+| `Unknown model profile: <name>` | profile is not registered or the name in `SET`/`p_profile` differs. Check `SELECT profile FROM ai.model_profile` |
 | `Provide an HTTP(S) base URL ending in /v1` | registration address must end with `/v1`, without query and fragment |
 | `Model discovery requires exactly one model...` | two-argument registration is possible only with a single model on the server. Use three-argument registration with an explicit ID |
 | `API keys require a canonical HTTPS chat-completions endpoint` | key is valid only for the canonical HTTPS endpoint without redirects |
@@ -847,28 +758,10 @@ The [standalone invoice demo](../examples/structured_query/README.md) sets up th
 | `XML declarations for entities or DTD are unsupported` | remove DOCTYPE/ENTITY from XML |
 | `Base Skill changed; generate a new proposal` | Skill version changed after proposal creation. Generate the proposal again |
 | `The source owner must explicitly approve disclosure...` | `p_disclose => true` and ownership of all source materials are required |
-| `Multiple formal Skills govern <цель>` | more than one formal Skill is bound to the target. Keep only one binding |
-| `No catalog snapshot for schema <имя>` | execute `ai.init_catalog('<схема>')` |
+| `Multiple formal Skills govern <target>` | more than one formal Skill is bound to the target. Keep only one binding |
+| `No catalog snapshot for schema <name>` | execute `ai.init_catalog('<schema>')` |
 | `Conversation has no user messages` | `draft_skill` requires at least one user turn without user materials |
 
-## 9. Developer Scripts
+## 9. Reproducible checks
 
-| Script | Purpose |
-| --- | --- |
-| `scripts/build_extension.py` | build control and versioned SQL for package `CREATE EXTENSION postgresql_openai` |
-| `scripts/build_ai_fdw.py` | Build the control and versioned SQL files for `ai_fdw`. Use PGXS to build the required `ai_fdw.so` separately. |
-| `scripts/test_ai_fdw_transport.py` | deterministic checks for transport and authorization T01–T12 on a mock stand |
-| `scripts/acceptance_structured_query.sql` | reproducible checks for Q/J/F/R (Structured Query, log, external tables, typed interface) on a mock stand; run `psql -f` |
-| `scripts/unified_verify.py` | trusted executor: independent verification of draft (`--draft`), functions (`--function <сигнатура>`), views (`--view`); parameters `--container` (required), `--database` (default `postgres`), `--user`, `--packages` (default `examples/unified_skills/checks`); prints JSON with the result of each property |
-| `scripts/import_postgres17_docs.py` | import sections of PostgreSQL 17 PDF documentation into `ai.postgres_doc_chunk`. This separate tool requires `pypdf` |
-| `scripts/embed_postgres_docs.py` | backfill documentation vectors via OpenAI-compatible endpoint |
-| `scripts/serve_doc_embeddings.py` | CPU endpoint for documentation embeddings for demos |
-| `scripts/mock_llm_endpoint.py` | local stub for `/v1/models` and `/v1/chat/completions` via JSON rules for checks without an external model |
-| `examples/knowledge_layer/load_directory.ps1` | batch loading of file catalog (`-Batch`, `-Schema`, `-Include`, `-NoProcess`, `-AllowModel`, `-VisionProfile`) |
-| `benchmark/synthetic/run.py` | isolated verification stand (Docker, `--network none`), JSON proofs in stdout |
-
-## 10. Repository Development Rules
-
-Working rules for the source repository are described in AGENTS.md (`AGENTS.md` in the source repository). This checkout includes the source build and the [warehouse verification walkthrough](../examples/unified_skills/checks/README.md). For installing a ready-made package, release files and PostgreSQL dependencies are sufficient. [Installation instructions](../README.md)
-
-Contractual expectations are taken from approved inputs. For methodology changes, use the protocol amendment process (`benchmark/protocol_amendment_proposal.md` in the source repository). Skill publication and SQL draft application maintain the independence of the verification package from generation.
+Run the offline checks in section 2 and the [Structured Query tests](compatibility.md). See the [agent guide](../AGENTS.md).

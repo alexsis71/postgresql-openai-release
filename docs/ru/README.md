@@ -91,7 +91,7 @@ flowchart TD
 - Structured Query требует READ WRITE. Начиная с 0.4.6 извлечение в READ ONLY возвращает SQLSTATE `25006` до HTTP-вызова. Обычный EXPLAIN и допустимые операции чтения остаются доступны.
 - Откат SQL-транзакции не отменяет внешний запрос. Транзакционный журнал не является независимым аудитом всех внешних вызовов.
 - Типизированная функция требует JSON-схему и согласованный список колонок SQL. Несовпадение может быть обнаружено после обращения к модели.
-- Внешняя проверка больше не требуется для применения. Материалы о складском примере и проверяющем относятся к 0.4.7.
+- До фиксации транзакции проверьте SQL и сверьте результат с эталоном.
 
 См. [модель безопасности](security_model.md), [READ ONLY](read_only.md) и [примечания к выпуску](release_notes.md).
 
@@ -137,12 +137,15 @@ docker exec postgresql-openai psql -U postgres -d ai_demo -c '\dx'
 
 ## Дальше
 
+- [Инструкция для агента](../../AGENTS.md) · [Переход с прежних версий](migration_guide.md)
+
 - [Руководство разработчика](developer_guide.md)
 - [Практический кейс по складским поступлениям](developer_guide_case_study.md)
 - [Structured Query](structured_query.md)
 - [Модель безопасности](security_model.md)
 - [Режим READ ONLY](read_only.md)
-- [Управление reasoning по профилям в 0.4.7](reasoning.md)
+- [Управление reasoning по профилям](reasoning.md)
+- Для исправленного складского примера используйте ветку **main**. В исходниках тега остался прежний пример.
 - Демо на отдельной БД: запустите [install_demo.sql](../../examples/release/install_demo.sql), затем [check_demo.sql](../../examples/release/check_demo.sql). Подключение модели настраивает [configure_demo_model.sql](../../examples/release/configure_demo_model.sql).
 - [Примечания к выпуску](release_notes.md)
 

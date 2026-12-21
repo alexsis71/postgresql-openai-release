@@ -1,9 +1,29 @@
--- Канонические строки material_receipts (benchmark/synthetic/canonical/fixture.sql)
--- со значениями канонических колонок, сохранёнными побайтово (значения, не файл).
--- id 1..8, склад 1..2, материал 101 и его теги зарезервированы под канон;
--- генератор создаёт идентификаторы вне этих диапазонов.
--- recorded_at — не каноническая колонка стенда: детерминированный свидетель
--- (operation_date 09:00:00 + 1 день). transport_load = NULL (не измерена).
+CREATE SCHEMA material;
+
+CREATE TABLE material.warehouse (
+    id integer PRIMARY KEY
+);
+CREATE TABLE material.item (
+    id integer PRIMARY KEY,
+    unit text NOT NULL CHECK (unit = 'kg')
+);
+CREATE TABLE material.item_tag (
+    item_id integer REFERENCES material.item,
+    tag text,
+    PRIMARY KEY (item_id, tag)
+);
+CREATE TABLE material.operation (
+    id integer PRIMARY KEY,
+    warehouse_id integer NOT NULL REFERENCES material.warehouse,
+    item_id integer NOT NULL REFERENCES material.item,
+    operation_date date NOT NULL,
+    operation_type text NOT NULL CHECK (operation_type IN ('receipt', 'consumption')),
+    status text NOT NULL CHECK (status IN ('posted', 'draft')),
+    quantity numeric NOT NULL CHECK (quantity > 0),
+    recorded_at timestamp without time zone NOT NULL,
+    transport_load double precision
+);
+COMMENT ON COLUMN material.operation.quantity IS 'Material quantity in kilograms.';
 
 INSERT INTO material.warehouse (id) VALUES (1), (2);
 INSERT INTO material.item (id, unit) VALUES (101, 'kg');

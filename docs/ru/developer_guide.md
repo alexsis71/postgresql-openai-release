@@ -1,31 +1,27 @@
-> **0.4.9.** [Текущая инструкция](README.md). Ниже описан прежний порядок работы до 0.4.7 включительно.
-
-# Инструкция разработчика — postgresql_openai 0.4.7
+# Руководство разработчика · postgresql_openai 0.4.9
 
 [English](../developer_guide.md)
 
-Из публичного репозитория доступны [демо накладных](../../examples/structured_query/README.ru.md) и [проверка складских поступлений](../../examples/unified_skills/checks/README.ru.md).
-
-Руководство для разработчика: как установить расширение, подключить модель, загрузить документы, выпустить Skill, безопасно создавать SQL-объекты и извлекать структурированные данные из документов. Все сигнатуры сверены с `sql/install_*.sql` версии 0.4.7. Начиная с 0.3.x все обращения к внешним API моделей идут через единый транспорт `ai_fdw` 0.2.0 (FOREIGN SERVER + USER MAPPING); прямые HTTP-вызовы из `postgresql_openai` удалены. HTTP-егресс выполняет контролируемый libcurl-путь в `ai_fdw.so` (редиректы отклоняются), поэтому **`ai_fdw.so` обязателен для транспорта**.
+Для этих примеров используйте новую базу и актуальную ветку main. В исходниках тега v0.4.9 ещё нет исправлений складского примера.
 
 Смежные документы: [архитектура интеграции](structured_query.md) · [установка релиза](README.md) · [Knowledge Layer](README.md#дальше) · [Unified Skills](../../examples/unified_skills/skills.sql) · [работа в psql и DBeaver](developer_guide_case_study.md).
 
 Транспорт и извлечение данных: [архитектура ai_fdw](security_model.md) · [Structured Query Engine](structured_query.md) · [семантические внешние таблицы](structured_query.md) · [модель безопасности](security_model.md) · [руководство по миграции](migration_guide.md).
 
-[Практический кейс от запроса бизнеса до проверенного SQL](developer_guide_case_study.md)
+[Складские поступления](developer_guide_case_study.md) · [Месячный отчёт по ГРС](grs_monthly_report.md)
 
 ## 1. Что делает расширение
 
-`postgresql_openai` — расширение PostgreSQL. См. [проверенные версии](compatibility.md). Оно даёт SQL-доступ к OpenAI-совместимому API и надстраивает над ним контур семантических контрактов. Проще говоря: модель отвечает и генерирует SQL внутри базы, а правила предметной области и независимая проверка ограничивают, что можно применить. Начиная с 0.4.x расширение также извлекает структурированные данные из неструктурированных документов: модель интерпретирует поручение, а PostgreSQL типизирует, вычисляет и независимо проверяет результат.
+PostgreSQL обращается к OpenAI-совместимому сервису для подготовки и рецензирования SQL и извлечения данных. PostgreSQL применяет SQL и проверяет типы. Предметную правильность проверяет разработчик. См. [совместимость](compatibility.md).
 
 Возможности:
 
 - **Единый транспорт `ai_fdw`** — все обращения к API моделей (complete / models / embeddings / diagnostics) централизованы в отдельном расширении `ai_fdw` через libcurl. `pgsql-http` остаётся зависимостью совместимости. Подключение задаётся FOREIGN SERVER, учётные данные — USER MAPPING эффективной роли со ссылкой на защищённое хранилище секретов. `postgresql_openai` зависит от `ai_fdw`, прямых HTTP-вызовов в нём нет. См. [архитектуру ai_fdw](security_model.md).
 - **LLM-клиент** (`ai.llm`, `ai.chat`) — генерация ответов через единый транспорт.
 - **Каталог и снимки** — модель видит только разрешённый контекст схемы (`ai.catalog_snapshot`).
-- **Генерация SQL-объектов** — `make_func`/`make_view` создают объект сразу; `prepare_func`/`prepare_view` готовят черновик, который применяется только после независимой проверки.
+- **Создание SQL-объектов** — объекты без формальных требований можно создавать сразу. Для остальных подготовьте черновик.
 - **Structured Query** — извлечение таблиц из документов: `ai.llm_query_cursor` (динамическая схема), `ai.llm_query` (типизированный `SETOF record` для SELECT/JOIN) и семантические внешние таблицы. Общий движок валидирует и типизирует строки на стороне PostgreSQL; журнал — `ai.llm_query_run`. См. [Structured Query Engine](structured_query.md).
-- **Unified Skills** — реестр предметных правил (`ai.skill`), привязки к целям (`ai.skill_binding`) и свидетельства независимой проверки (`ai.skill_verification`). Skills используются и при извлечении данных (правила интерпретации источника).
+- **Unified Skills** — неизменяемые версии в `ai.skill` и их привязки в `ai.skill_binding`.
 - **Knowledge Layer** — внешние документы (артефакты), полнотекстовый поиск и предложения знаний (`ai.artifact*`, `ai.knowledge_chunk`, `ai.knowledge_proposal`).
 - **PostgreSQL RAG** — корпус официальной документации PostgreSQL для генерации и оптимизации (`ai.postgres_doc_chunk`, `ai.doc_embedding_profile`).
 
@@ -36,17 +32,16 @@
 | Путь | Когда использовать | Что происходит |
 | --- | --- | --- |
 | Прямой (`make_*`) | Цель без формальной политики: демонстрационные объекты, разовые задачи | Модель генерирует SQL, объект создаётся сразу |
-| Управляемый (`prepare_*` → проверка → `apply_draft`) | Цель с формальным Skill: боевые функции и представления | Черновик сохраняется, доверенный исполнитель проверяет его, применение требует актуального `PASS` |
+| Черновик | Обязателен для формальных Skill | Изучите SQL и рецензию, примените черновик в транзакции и проверьте результат до фиксации |
 
 Управляемый путь выглядит так:
 
 ```text
-запрос → prepare_func/prepare_view → черновик (draft_id)
-       → scripts/unified_verify.py --draft <id> → свидетельство PASS
-       → apply_draft(<id>) → готовый объект
+prepare_func / prepare_view → check_draft_text → export_draft
+BEGIN → apply_draft → сверка с эталоном → COMMIT / ROLLBACK
 ```
 
-Предметный факт может быть **предложенным** (`proposed`) или **подтверждённым** (`confirmed`). Решения формального контракта дополнительно закреплены независимым проверочным пакетом. При изменении такого решения опубликуйте новую версию Skill с подходящим пакетом и переключите привязку — старая версия останется в реестре.
+Предложение становится подтверждённым решением после явного выбора. Рецензия модели не гарантирует правильности результата на данных.
 
 ### 1.2 Разграничение маршрутов обработки
 
@@ -54,7 +49,7 @@
 
 | Запрос пользователя | Маршрут |
 | --- | --- |
-| Рассчитать поступление материалов по данным БД | `ai.prepare_view` / `ai.prepare_func` + независимая проверка SQL |
+| Подсчитать поступления по данным базы | Подготовьте SQL и сверьте результат с контрольным запросом |
 | Создать функцию расчёта | `ai.prepare_func` / `ai.make_func` |
 | Проверить существующую функцию | `ai.review_function` |
 | Получить объяснение предметной области | `ai.chat` + Knowledge + Skills |
@@ -63,7 +58,7 @@
 | Регулярно обращаться к внешним документам как к таблице | семантическая FOREIGN TABLE |
 | Получить доступные модели | FDW `/models` (`ai.available_models`) |
 
-Управляемый путь генерации SQL (`prepare_*` → проверка → `apply_draft`) описан в 1.1 и сценариях 7.2–7.3. Извлечение данных из документов — раздел 6.8 и сценарий 7.7; оно не создаёт SQL-объектов и не требует свидетельства `unified_verify.py`, но проходит структурную валидацию и типизацию на стороне PostgreSQL.
+О подготовке черновиков см. разделы 7.2–7.3, об извлечении типизированных данных — 6.8 и 7.7.
 
 ### 1.3 Как читать руководство
 
@@ -83,7 +78,7 @@
 
 Минимальный путь от чистой базы до первого ответа модели. Шаги 1–4 выполняет администратор, шаг 5 — рабочая роль.
 
-**Шаг 1. Установите расширения.** На сервере нужен `pgsql-http` для той же версии PostgreSQL. Скопируйте `ai_fdw.control`, `postgresql_openai.control` и версионные SQL из пакетов сборки в `$(pg_config --sharedir)/extension`, затем в целевой базе (порядок важен: транспорт первым):
+**Шаг 1.** Установите файлы на сервер по [инструкции](README.md). Следующий блок показывает, что делает установщик шага 2 в учебной базе. При использовании установщика пропустите этот блок.
 
 ```sql
 CREATE EXTENSION ai_fdw CASCADE;        -- тянет http (pgsql-http)
@@ -92,21 +87,21 @@ SELECT extname, extversion FROM pg_extension
 WHERE extname IN ('ai_fdw', 'postgresql_openai') ORDER BY extname;
 ```
 
-Ожидаемый результат: `ai_fdw 0.2.0` и `postgresql_openai 0.4.7`. Обновление существующей установки — `ALTER EXTENSION postgresql_openai UPDATE TO '0.4.7';` (сначала резервная копия); профили без `server_name` автоматически прикрепляются к FOREIGN SERVER. Подробности — в [инструкции установки](README.md) и [руководстве по миграции](migration_guide.md). **Соберите и установите `ai_fdw.so`** (`make -C c && make -C c install`, PGXS + libcurl-dev) до `CREATE EXTENSION ai_fdw`: HTTP-транспорт и FDW Handler живут в этой библиотеке; без неё установка ai_fdw завершается отказом до выхода в сеть.
+Ожидаемые версии — `ai_fdw 0.2.0`, `postgresql_openai 0.4.9`.
 
 **Шаг 2. Разверните демонстрационную базу** (из корня релизного репозитория):
 
-```text
+```sh
 createdb knowledge_layer_demo
 psql -d knowledge_layer_demo -f examples/release/install_demo.sql
 psql -d knowledge_layer_demo -f examples/release/check_demo.sql
 ```
 
-`install_demo.sql` создаёт схемы `material`, `service`, `reporting`, `draft_author`, синтетические данные, демонстрационные Skills и снимки каталога. `check_demo.sql` проверяет установку без обращения к модели и откатывает временные записи.
+Установщик создаёт схемы material и draft_author, восемь операций, снимок каталога и привязку material-receipts@1. Без обращения к модели проверяются итог 22 кг, настройки профиля и поиск по материалам.
 
 **Шаг 3. Подключите модель.** Адрес API должен быть доступен **серверу PostgreSQL**, а не вашему клиенту:
 
-```text
+```sh
 psql -d knowledge_layer_demo -v model_base_url="http://MODEL_HOST:8000/v1" -v model_id="MODEL_ID" -f examples/release/configure_demo_model.sql
 ```
 
@@ -116,12 +111,11 @@ psql -d knowledge_layer_demo -v model_base_url="http://MODEL_HOST:8000/v1" -v mo
 
 ```sql
 SELECT * FROM ai.check_environment();
-GRANT SELECT ON ai.llm_usage TO knowledge_author;
 ```
 
 Ожидаемый результат: пять строк (`http_available`, `http_installed`, `model_profiles`, `catalog_snapshots`, `embedding_profile`) с `ok = true` у первых четырёх. `embedding_profile` может быть `false` — тогда гибридный поиск документации работает как обычный полнотекстовый.
 
-В релизном демо разрешение на чтение журнала нужно для `INSERT … RETURNING id`. У роли `knowledge_author` нет права EXECUTE на `ai.check_environment(boolean)`. Для проверки рабочего подключения перейдите к шагу 5.
+Для INSERT … RETURNING установщик уже выдаёт SELECT на идентификатор записи. Не открывайте весь журнал.
 
 **Шаг 5. Сделайте первый вызов** в сессии `knowledge_author`:
 
@@ -151,13 +145,11 @@ SELECT answer, model, finish_reason FROM ai.llm(NULL, 'Ответь одним �
 | Каталог | Метаданные схемы (таблицы, колонки, типы), которые модель видит при генерации |
 | Снимок каталога | Зафиксированная копия каталога (`ai.catalog_snapshot`). Создаётся `ai.init_catalog`. Нужен для Skills с `requires_snapshot` и для проверки расхождений |
 | Skill | Опубликованная версия предметных правил: описание, инструкции, объекты каталога, примеры SQL. Имя в kebab-case, версия — целое число. Ссылка вида `name@version` |
-| Формальный Skill (Unified) | Skill с полями `unified` и `verification`: обязательные решения, подтверждённые факты и ссылка на независимый проверочный пакет |
+| Формальный Skill | Версия с контрактом `unified`, обязательными решениями и подтверждёнными фактами |
 | Привязка | Запись в `ai.skill_binding`: какая версия Skill действует для схемы или конкретного объекта. Точная привязка приоритетнее схемной; на цель — один формальный Skill |
 | Факт | Предметное решение в Skill. `proposed` — черновое предложение, `confirmed` — подтверждённое знание (максимум одно на решение в области) |
 | Черновик | Запись в `ai.generation_draft`: сгенерированный SQL со статусом `prepared`. Применяется через `apply_draft`, отклоняется через `invalidated` |
-| Независимая проверка | Доверенный исполнитель (`scripts/unified_verify.py`) сверяет черновик с проверочным пакетом и пишет свидетельство в `ai.skill_verification` |
-| Свидетельство | Запись с `subject_sha256` (отпечаток DDL + политики), вердиктом и списком проверок. `PASS` действителен, только пока DDL и привязка не изменились |
-| Управляемая цель | Объект, к которому привязан формальный Skill. Для него `apply_draft` требует актуального `PASS` |
+| Предметное описание | `ai.describe_contract` показывает требования и происхождение функции или представления, в том числе созданных вручную |
 | Артефакт (материал) | Внешний документ в `ai.artifact` с версиями (`ai.artifact_version`). Владелец управляет доступом читателя и модели |
 | User RAG | Поиск по пользовательским материалам. Включается `ai.knowledge_rag = on`, профиль должен иметь `knowledge_text`, владелец материала — разрешить передачу модели |
 | System RAG | Поиск по техническому корпусу: документация PostgreSQL и объекты схемы. Подбирается отдельно от User RAG |
@@ -168,19 +160,12 @@ SELECT answer, model, finish_reason FROM ai.llm(NULL, 'Ответь одним �
 
 ### 4.1 Варианты поставки
 
-- **Расширение**: файлы `extension/ai_fdw.control`, `extension/postgresql_openai.control` и версионные SQL из пакетов сборки — в `$(pg_config --sharedir)/extension`, затем `CREATE EXTENSION ai_fdw CASCADE; CREATE EXTENSION postgresql_openai;` (требуется `pgsql-http` той же версии PostgreSQL; `ai_fdw` тянет его каскадом). Обновление — `ALTER EXTENSION postgresql_openai UPDATE TO '<версия>';` с автоприкреплением профилей к серверам. Порядок и зависимости: `postgresql_openai → ai_fdw → http`, циклических зависимостей нет.
-- **C-библиотека `ai_fdw.so` (обязательна)**: контролируемый libcurl HTTP-транспорт и read-only FDW Handler собираются из `c/` (PGXS + libcurl-dev) и устанавливаются как `ai_fdw.so` (`make -C c && make -C c install`). Без неё `CREATE EXTENSION ai_fdw` завершается отказом до выхода в сеть; режим NO HANDLER без HTTP не поддерживается. SQL-пакет собирает `scripts/build_ai_fdw.py` (в т.ч. скрипт обновления `--upgrade-from`).
-- **Установка отдельными скриптами** относится к репозиторию разработки. Для публичного checkout используйте [инструкцию по установке расширений](README.md#установка).
-- **Адопция** скриптовой установки под расширение — `sql/adopt_script_install.sql` по манифесту `sql/gen_adoption_manifest.sql`; проверка — `sql/check_extension_adoption.sql`.
-- **Пакет расширения** собирает `scripts/build_extension.py` из зафиксированного коммита.
+Установите pgsql-http, совместимую библиотеку `ai_fdw.so` и обе пары файлов control и SQL. Команда `CREATE EXTENSION ai_fdw CASCADE` создаёт расширение http, если оно отсутствует. Затем создайте postgresql_openai.
 
-### 4.2 Демонстрационная база и стенды
+Создайте новую базу. См. [варианты установки](README.md) и [складской пример](developer_guide_case_study.md).
 
-Демонстрационная база: `examples/release/install_demo.sql` (схемы `material`, `service`, `reporting`, `draft_author`, сиды, демонстрационные Skills, снимки каталога), `check_demo.sql`, `configure_demo_model.sql` (профиль `knowledge_demo`). Роли демонстрации: `knowledge_author` (LOGIN) и `knowledge_reader` (NOLOGIN); права — `examples/knowledge_layer/grant_interactive_demo.sql`, `grant_material_demo.sql`, `interactive_test_grants.sql`.
+Для демобазы, установленной из релизных файлов, используйте профиль `knowledge_demo` — его создаёт [configure_demo_model.sql](../../examples/release/configure_demo_model.sql).
 
-Для демобазы, установленной из релизных файлов, используйте профиль `knowledge_demo` — его создаёт [configure_demo_model.sql](../../examples/release/configure_demo_model.sql). Профиль `knowledge_demo_flash_next` настроен отдельно на живом стенде `knowledge_layer` (порт 55425, см. [INTERACTIVE.md](developer_guide_case_study.md)); в релизной поставке его нет.
-
-Исследовательский стенд `synthetic_lab/` (порт 5433, база `semantic_lab`) предназначен для доменной разведки и демонстраций; изолированный исполнитель — `benchmark/synthetic/run.py`. Результаты стенда — наблюдения, а не утверждённые ожидания контрактов.
 
 ### 4.3 Настройки сессии (GUC)
 
@@ -234,9 +219,8 @@ SELECT answer, model, finish_reason FROM ai.llm(NULL, 'Ответь одним �
 
 | Объект | Содержание |
 | --- | --- |
-| `ai.skill` | опубликованные версии: `name` (`^[a-z0-9]+(-[a-z0-9]+)*$`), `version`, `description`, `instructions`, `catalog_objects[]`, `sql_examples` (jsonb-массив), `requires_snapshot`; расширенные слои Unified несут в опубликованном JSON поля `unified` и `verification` |
+| `ai.skill` | `name`, `version`, `description`, `instructions`, `catalog_objects`, `sql_examples`, `requires_snapshot`, `extensions`, `unified`, `proposed_facts`, `confirmed_knowledge` |
 | `ai.skill_binding` | какая версия действует для объекта: `target_schema`, `target_function` (пусто — вся схема), `skill_name`, `skill_version`. Точная привязка приоритетнее схемной; на цель — один формальный Skill |
-| `ai.skill_verification` | свидетельство доверенного исполнителя на черновик: `subject_sha256`, `verdict` (`PASS`/`FAIL`/`INCONCLUSIVE`/`UNSUPPORTED`/`ERROR`), `checks[]`. Роль автора читает, но не пишет |
 | `ai.interactive_skill_draft` | черновики Skill текстовых обёрток: `owner_oid`, `draft` (jsonb) |
 
 ### 5.4 Генерация SQL-объектов
@@ -244,7 +228,7 @@ SELECT answer, model, finish_reason FROM ai.llm(NULL, 'Ответь одним �
 | Объект | Содержание |
 | --- | --- |
 | `ai.function_generation` | история генераций: цель, `signature`, `ddl`, `assumptions`, провенанс генератора (`generator_profile`, `generator_model`, `generator_prompt_sha256`, `catalog_sha256`), `applied_skills[]`, `review` |
-| `ai.generation_draft` | черновик: `object_kind` (`function`/`view`), цель, `ddl`, `status` (`prepared` → `applied`; `invalidated`), `schema_fingerprints`, `catalog_selection`, `documentation_sources`, `report_contract`, ссылка на `generation_id`. Для управляемой цели `apply_draft` требует актуального `PASS` по точному DDL и текущей привязке |
+| `ai.generation_draft` | SQL, рецензия, отпечатки схемы и Skill, статус и идентификатор генерации. При применении проверяются целостность и актуальность требований. |
 
 ### 5.5 Диалог
 
@@ -270,10 +254,9 @@ SELECT answer, model, finish_reason FROM ai.llm(NULL, 'Ответь одним �
 
 ### 5.7 Роли
 
-- `knowledge_author` — рабочий автор: диалоги, черновики, материалы, текстовые обёртки; читает свидетельства, не пишет их.
+- `knowledge_author` создаёт черновики, ведёт диалоги и работает с документами.
 - `knowledge_reader` — чтение доступных материалов и статусов в демо. Переобработка остаётся у автора.
 - Администратор (`postgres`) — профили, ключи, снимки, установка.
-- Доверенный исполнитель — внешняя роль/процесс `scripts/unified_verify.py`, пишет `ai.skill_verification`.
 
 ### 5.8 Structured Query и транспорт
 
@@ -338,7 +321,7 @@ ai.explain_generation(p_object text)
                   signature text, description text, applied_skills text[], review jsonb)
 ai.search_postgres_docs(p_query text) RETURNS jsonb
 ```
-`init_catalog` фиксирует метаданные схемы и возвращает ID снимка. Строки-примеры передаются только из объектов, заданных в `p_samples` (не более 8 таблиц, `p_sample_rows` от 1 до 5). Снимок обязателен для Skills с `requires_snapshot`. `catalog_drift` сравнивает схему с последним снимком; при расхождении независимая проверка может вернуть `INCONCLUSIVE`. `explain_generation` показывает последнюю генерацию функции по полной сигнатуре (допускается хвост `RETURNS ...`) или представления по `схема.имя`.
+`init_catalog` фиксирует метаданные схемы и возвращает ID снимка. Строки-примеры передаются только из объектов, заданных в `p_samples` (не более 8 таблиц, `p_sample_rows` от 1 до 5). Снимок обязателен для Skills с `requires_snapshot`. `catalog_drift` сравнивает схему с последним снимком; при расхождении изучите изменения и обновите снимок перед подготовкой следующего черновика. `explain_generation` показывает последнюю генерацию функции по полной сигнатуре (допускается хвост `RETURNS ...`) или представления по `схема.имя`.
 
 ### 6.3 Генерация функций и представлений
 
@@ -358,7 +341,7 @@ ai.apply_draft(p_draft_id bigint)
 ai.export_candidate(p_generation_id bigint) RETURNS TABLE(candidate_sql text, provenance jsonb)
 ai.export_draft(p_draft_id bigint)         RETURNS TABLE(candidate_sql text, provenance jsonb)
 ```
-`make_*` создают объект сразу для целей без формальной политики. Для управляемой цели используйте `prepare_*`. Если запрос готов к генерации, `prepare_*` возвращает ID черновика и сохраняет сведения о происхождении SQL. При `needs_clarification` или `conflict` ID равен `NULL`: статус и причины доступны в `assumptions` и в текстовых обёртках. Для управляемой цели `apply_draft` требует актуального `PASS` по точному SQL и текущей привязке; без свидетельства возвращается `verification_required`. `export_*` возвращают SQL и данные о его происхождении.
+Для формальных Skill обязателен черновик. До применения изучите его по полученному идентификатору. При остановке подготовки устраните противоречия или уточните требования.
 
 ### 6.4 Ревью и оптимизация
 
@@ -372,9 +355,9 @@ ai.optimize_query_with_context(p_query text, p_goal text, p_profile text,
                                p_function regprocedure)
     RETURNS TABLE(plan jsonb, advice text, profile text, model text,
                   applied_skills text[], documentation_sources jsonb,
-                  knowledge_sources jsonb, requires_independent_verification boolean)
+                  knowledge_sources jsonb)
 ```
-`review_function` — статическое LLM-ревью определения (вердикт `pass`/`needs_changes`/`ambiguous`, находки, логика) плюс отдельное поле свидетельства независимой проверки: актуальный `PASS` показывается только при совпадении определения, контракта и свидетельства. `optimize_query*` возвращают рекомендации по предварительному EXPLAIN (оценочный план, без исполнения запроса); вариант с явной сигнатурой подключает предметный Skill и признак обязательной независимой проверки.
+Модель анализирует определение объекта. Оптимизатор возвращает оценочный план и рекомендации. Проверяйте изменения на данных.
 
 ### 6.5 LLM и диалоги
 
@@ -384,8 +367,11 @@ ai.llm(p_system text, p_user text, p_profile text DEFAULT NULL,
     RETURNS TABLE(answer text, model text, profile text, finish_reason text,
                   prompt_tokens integer, completion_tokens integer, total_tokens integer,
                   latency_ms integer, applied_skills text[])
-ai.llm_with_context(... те же аргументы ...)
-    RETURNS TABLE(..., knowledge_sources jsonb)
+ai.llm_with_context(p_system text, p_user text, p_profile text DEFAULT NULL,
+       p_history jsonb DEFAULT '[]', p_skills text[] DEFAULT '{}')
+    RETURNS TABLE(answer text, model text, profile text, finish_reason text,
+                  prompt_tokens integer, completion_tokens integer, total_tokens integer,
+                  latency_ms integer, applied_skills text[], knowledge_sources jsonb)
 ai.chat(p_conversation_id uuid, p_user text, p_system text DEFAULT NULL,
         p_profile text DEFAULT NULL, p_skills text[] DEFAULT '{}')
     RETURNS TABLE(answer text, model text, profile text, finish_reason text,
@@ -408,9 +394,13 @@ public.llm(p_system text, p_user text, p_profile text DEFAULT NULL,
 ```sql
 ai.draft_skill(p_conversation_id uuid, p_name text, p_schema text DEFAULT NULL,
                p_profile text DEFAULT NULL) RETURNS jsonb
+ai.formalize_skill(p_draft jsonb, p_domain text, p_scope text, p_kind text,
+     p_confirm text[], p_required text[] DEFAULT NULL, p_attributes jsonb DEFAULT '{}',
+     p_source_key text DEFAULT 'source') RETURNS jsonb
+ai.describe_contract(p_object text) RETURNS jsonb
 ai.publish_skill(p_draft jsonb, p_version integer DEFAULT 1) RETURNS text   -- 'name@version'
 ```
-`draft_skill` собирает черновик из диалога и каталога: возвращает `proposed_facts`, выявленные конфликты и недостающие решения. Все предложенные факты требуют явного подтверждения человеком. `publish_skill` публикует полный JSON версии; несколько подтверждённых значений одного решения в области отклоняются. Привязка — запись в `ai.skill_binding` (доверенная операция). Текстовые варианты: `ai.draft_skill_text`, `ai.publish_skill_text` (черновик хранится в `ai.interactive_skill_draft`).
+Изучите решения и источники в ответе `ai.draft_skill`. Формализация, публикация и привязка выполняются отдельно.
 
 ### 6.7 Knowledge Layer
 
@@ -466,13 +456,14 @@ ai.llm_query(p_instruction text, p_document_ids bigint[], p_profile text,
 ```
 
 `llm_query_cursor` — динамическая схема, определяемая поручением и моделью. Проверка и типизация всех строк завершаются до открытия курсора; повторных вызовов LLM при `FETCH` нет. Курсор живёт в одной транзакции: используйте явный `BEGIN`/`COMMIT`, при autocommit и пулах соединений курсор закрывается вместе с транзакцией. `llm_query` — типизированный результат: требуемая схема (`schema jsonb`) передаётся модели **до генерации**, вызывающий задаёт согласованный column definition list (`AS t(...)`); несовместимая схема отклоняется. Обе функции `VOLATILE` / `PARALLEL UNSAFE` (обращение к внешнему API). Профиль должен быть прикреплён к FOREIGN SERVER (`server_name`); документы читаются с учётом RLS.
+Для следующих запросов подготовьте [отдельную базу накладных](../../examples/structured_query/README.ru.md). Используйте роль, выполнившую настройку.
 
 ```sql
 -- Динамический курсор (схема определяется поручением)
 BEGIN;
 SELECT ai.llm_query_cursor(
   p_instruction  => 'Извлеки товарные позиции, количество и единицы измерения',
-  p_document_ids => ARRAY[101,102]::bigint[], p_profile => 'unified_demo') AS cursor_name \gset
+  p_document_ids => ARRAY[201,202]::bigint[], p_profile => 'invoice_demo') AS cursor_name \gset
 FETCH ALL FROM :"cursor_name";
 COMMIT;
 
@@ -480,24 +471,26 @@ COMMIT;
 SELECT material, unit, SUM(quantity) AS total_quantity
 FROM ai.llm_query(
   p_instruction  => 'Извлеки товарные позиции',
-  p_document_ids => ARRAY[101,102]::bigint[], p_profile => 'unified_demo',
-  p_schema       => '[{"name":"material","type":"text"},{"name":"quantity","type":"numeric"},{"name":"unit","type":"text"}]'::jsonb)
-  AS t(material text, quantity numeric, unit text)
+  p_document_ids => ARRAY[201,202]::bigint[], p_profile => 'invoice_demo',
+  p_schema       => '[{"name":"document_id","type":"bigint"},{"name":"material","type":"text"},{"name":"quantity","type":"numeric"},{"name":"unit","type":"text"}]'::jsonb, p_skill => 'invoice-items@1')
+  AS t(document_id bigint, material text, quantity numeric, unit text)
 GROUP BY material, unit;
 ```
 
 Семантические внешние таблицы используют тот же движок (`resource 'structured_query'`): источник документов фиксирован (`source`), схема берётся из определения таблицы, правила интерпретации задаёт Skill. Извлечение однократное; при `ReScanForeignScan` с неизменными параметрами строки переиспользуются (без повторного вызова модели). Projection/filter pushdown, постоянное кэширование и параллельное сканирование не реализованы. Полноценный FDW Handler требует собранного `ai_fdw.so`.
 
 ```sql
-CREATE FOREIGN TABLE ai.invoice_items (document_id bigint, material text, quantity numeric, unit text)
-  SERVER llm_unified_demo
-  OPTIONS (resource 'structured_query', source 'demo_invoices', profile 'unified_demo', skill 'invoice-items@1');
+-- Таблица ai.invoice_items уже создана в setup.sql.
+
+
 SELECT material, unit, SUM(quantity) FROM ai.invoice_items GROUP BY material, unit;
 
--- Внешняя таблица /models (структурированные данные провайдера, без генерации)
+-- В учебной базе можно получить список моделей и откатить создание дополнительной таблицы.
+BEGIN;
 CREATE FOREIGN TABLE ai.available_models (id text, object text, created bigint, owned_by text)
-  SERVER llm_unified_demo OPTIONS (resource 'models');
-SELECT id FROM ai.available_models WHERE id LIKE 'qwen%';
+  SERVER invoice_demo_api OPTIONS (resource 'models');
+SELECT id FROM ai.available_models ORDER BY id;
+ROLLBACK;
 ```
 
 Транспортные функции `ai_fdw` (все обращения к HTTP централизованы здесь):
@@ -535,9 +528,9 @@ SELECT ai.set_model_api_key('warehouse_cloud', CAST(:api_key AS text),
        ARRAY['knowledge_author'::regrole]);
 ```
 
-Настройки журналирования параметров, вариант psql с `\bind` и порядок ротации описаны в [инструкции по API-ключам](security_model.md#секреты-ir01). Если профиль должен использовать пользовательские материалы, администратор включает `knowledge_text` для этого профиля. Владелец отдельно разрешает передачу нужных материалов модели.
+См. [работу с ключами](security_model.md#секреты-ir01). Для отправки материалов включите `knowledge_text` в профиле и получите согласие владельца документа.
 
-Выберите профиль в сессии автора. Для демобазы, установленной из релизных файлов, подставьте `knowledge_demo` в обе команды `SET` ниже. Его создаёт скрипт [configure_demo_model.sql](../../examples/release/configure_demo_model.sql). Профиль `knowledge_demo_flash_next` настроен отдельно на живом стенде `knowledge_layer`. Пример ниже использует `warehouse_cloud`, созданный в этом разделе.
+Для складского примера задайте в обеих командах SET профиль `knowledge_demo`. В следующем примере используется настроенный ранее `warehouse_cloud`.
 
 ```sql
 SET ai.model_profile = 'warehouse_cloud';
@@ -575,7 +568,7 @@ FROM ai.make_func('draft_author.count_warehouses_demo',
 
 Ожидаемый результат: одна строка с сигнатурой, готовым DDL и допущениями; функция уже создана в базе.
 
-**Управляемый путь** (рекомендуемый для целей с формальным Skill): `prepare → независимая проверка → apply_draft`.
+**Формальный Skill.** Всегда начинайте с черновика.
 
 Для новой цели опустите `p_replace`. Если `draft_author.warehouse_receipts` уже существует, передайте `p_replace => true`. Число `draft_id` берите из ответа генератора.
 
@@ -587,42 +580,18 @@ SELECT draft_id, ddl, assumptions, review FROM ai.prepare_func(
 
 Что смотреть в ответе:
 
-- `draft_id` не `NULL` — черновик готов, переходите к проверке.
+- Непустой `draft_id` указывает на черновик для проверки.
 - `draft_id` равен `NULL` — генерация остановлена (`needs_clarification` или `conflict`). Прочитайте уточнение в `assumptions` или используйте `ai.prepare_func_text`: она печатает причины и недостающие решения. Запрос с «включая черновики» противоречит фильтру `posted` в демонстрационном Skill — это ожидаемый конфликт, а не сбой.
 - `review` — вердикт LLM-ревью (`pass`/`needs_changes`/`ambiguous`) и находки. Это не независимая проверка.
-
-В исходном репозитории доверенный исполнитель проверяет именно черновик. Подставьте имя контейнера, базу и фактический числовой ID:
-
-```powershell
-$draftId = Read-Host 'ID черновика'
-python -B scripts/unified_verify.py --container my-pg --database knowledge_layer_demo --draft $draftId
-```
-
-Ожидаемый результат: JSON с вердиктом и результатом каждого свойства; при `PASS` свидетельство записано в `ai.skill_verification`. Вердикты: `PASS` (все выполненные проверки), `FAIL` (ожидаемое/фактическое значение), `INCONCLUSIVE` (например расхождение каталога со снимком — обновите `init_catalog` и повторите), `UNSUPPORTED` (отказ допуска), `ERROR` (сбой подготовки/исполнения).
-
-В DBeaver подставьте ID в оба вызова. В psql используйте числовое значение этого же черновика. Для применения управляемого объекта нужен актуальный `PASS`.
-
-```sql
-SELECT ai.check_draft_text(CAST(:draft_id AS bigint));
-SELECT * FROM ai.apply_draft(CAST(:draft_id AS bigint));
-```
-
-После применения черновика выполните запрос провенанса в сессии администратора:
-
-```sql
-SELECT * FROM ai.explain_generation('draft_author.warehouse_receipts(integer,date,date)');
-```
-
-`check_draft_text` печатает состояние свидетельства: `not configured` (привязки нет), `stale draft or Skill` (DDL или привязка изменились), `awaiting trusted evidence` (проверка не запускалась), `invalid PASS evidence` (свидетельство не покрывает все проверки) или сам вердикт. `apply_draft` без действительного `PASS` вернёт статус `verification_required`. После успешного применения `explain_generation` покажет последнюю генерацию с провенансом.
-
+Перейдите к проверке и транзакции на [шагах 2 и 3](developer_guide_case_study.md). В psql сохраните полученный идентификатор как `wh_draft_id`. Повторно создавать черновик не нужно.
 ### 7.3 Создание представления
 
 ```sql
 SELECT draft_id, ddl, assumptions, review FROM ai.prepare_view(
-    'draft_author.completed_by_type', 'Покажи число завершённых услуг по видам');
+    'draft_author.posted_by_warehouse', 'Sum posted receipt quantity by warehouse_id from material.operation.');
 ```
 
-Проверьте возвращённый `draft_id` через `unified_verify.py --draft`, затем вызовите `ai.apply_draft` с тем же ID. У представления нет параметров вызова. Для проверки уже опубликованного представления используйте `--view схема.имя`.
+Проверьте черновик и примените его в транзакции. За все даты ожидаются 25 и 18 кг, при отборе исходных операций за март — 22 и 18 кг.
 
 Для простой цели без формального Skill можно создать представление сразу:
 
@@ -682,14 +651,6 @@ SELECT ai.process_artifact(:'artifact_id');
 
 Ожидаемый результат: статус `ready`, в результате — `observations` (наблюдения модели) и отдельно `interpretations` (гипотезы). Без разрешённого доступа модели статус останется `requires_vision`.
 
-**Пакетная загрузка каталога** из исходного репозитория в PowerShell 7:
-
-```powershell
-./examples/knowledge_layer/load_directory.ps1 `
-  -Directory examples/knowledge_layer/materials -Batch sample-materials `
-  -Container unified-skills-pg -Schema material
-```
-
 **Новая версия того же документа** через psql. Сохраните `artifact_id` из первой загрузки и проверьте текущее значение `latest_version` через `ai.artifact_status`. В примере ожидается версия 1.
 
 ```sql
@@ -721,72 +682,24 @@ SELECT ai.publish_skill(:'skill_draft'::jsonb);
 
 Ожидаемый результат: строка `warehouse-notes@1`. Предложенные факты остаются черновыми до явного подтверждения.
 
-**S2. Формальная версия Unified Skill.** Полные рабочие декларации находятся в [демонстрационном SQL](../../examples/unified_skills/skills.sql). Ниже показан фрагмент структуры. Для публикации нужны все обязательные решения и действительный SHA-256 пакета. `anchors` и `clauses` необязательны.
-
-```jsonc
-{
-  "name": "material-receipts",
-  "description": "...",
-  "instructions": "...",
-  "catalog_objects": ["material.operation"],
-  "sql_examples": [],
-  "requires_snapshot": true,
-  "unified": {
-    "domain": "material",
-    "scope": "warehouse_receipts",
-    "object_kind": "function",
-    "required": ["source", "entity", "measure", "aggregate", "status", "unit",
-                 "join", "date", "bounds", "empty", "null",
-                 "argument_types", "return_type", "operation"],
-    "anchors": ["посчитай официальные поступления по складу за период"],
-    "clauses": { "включая черновики": { "status": "all" } },
-    "facts": [
-      { "id": "warehouse_receipts.measure", "decision": "measure", "value": "quantity",
-        "scope": { "domain": "material", "scope": "warehouse_receipts" },
-        "version": 1, "status": "confirmed", "source": "synthetic_lab/schema/01_material.sql" }
-    ],
-    "attributes": { "null_input": "STRICT", "volatility": "STABLE", "security": "INVOKER" }
-  },
-  "verification": { "package": "material-receipts", "sha256": "<64 hex>" }
-}
-```
-
-- `facts[].status`: `confirmed` — подтверждённое знание (максимум одно на решение в области; иначе публикация отклоняется), `proposed` — черновое предложение.
-- `verification.package` ссылается на доверенный проверочный пакет (пример — `examples/unified_skills/checks/material-receipts.json`: `decisions`, `fixtures[]` с SHA-256, `shape`, `arguments`, `result`). Пакет обязан включать свойства P4b и P6; его область меняется только вместе с новой версией Skill.
-
-Привязка к новой цели (доверенная операция). В демобазе привязка `material-receipts@1` к `draft_author.warehouse_receipts` уже создана установщиком.
+**S2. Формальный Skill.** Проверьте ключ источника, список подтверждённых решений и обязательные требования. В этом шаблоне psql массивы передаются в текстовом формате PostgreSQL, например `{source,measure}`. Подставьте фактические ключи из проекта.
 
 ```sql
-INSERT INTO ai.skill_binding (target_schema, target_function, skill_name, skill_version)
-VALUES ('draft_author', 'warehouse_receipts', 'material-receipts', 1);
+SELECT ai.formalize_skill(:'skill_draft'::jsonb, 'material', 'warehouse_summary',
+  'function', :'confirm_keys'::text[], p_required => :'required_keys'::text[],
+  p_source_key => :'source_key') AS reviewed \gset
+SELECT jsonb_pretty(:'reviewed'::jsonb);
 ```
 
-Для изменения формального контракта опубликуйте новую версию с согласованными `unified.facts` и соответствующим пакетом проверок. Затем переключите привязку. Старая версия остаётся в реестре.
-
-**S3. Знания из материалов (Knowledge Layer):**
+Публикуйте версию только после проверки. Если выше опубликована версия 1, используйте номер 2. Роль с правом изменения привязок отдельно назначает версию. Здесь используется новый объект.
 
 ```sql
-SELECT ai.draft_skill_from_artifacts('material-receipts', ARRAY[:'artifact_id'::uuid], 1) AS proposal \gset
-SELECT jsonb_pretty(:'proposal'::jsonb);
-SELECT :'proposal'::jsonb->>'proposal_id' AS proposal_id \gset
+SELECT ai.publish_skill(:'reviewed'::jsonb, 2);
+INSERT INTO ai.skill_binding(target_schema, target_function, skill_name, skill_version)
+VALUES ('draft_author', 'warehouse_summary', 'warehouse-notes', 2);
 ```
 
-Ожидаемый результат: JSON с `proposal_id`, `base_version`, нумерованными `suggestions` и `missing_knowledge`. Сохраните `proposal_id` из ответа, проверьте предложения. Следующий вызов публикует предложение с ID 1 как черновое знание и требует явного согласия владельца на раскрытие. Изменение подтверждённого правила проходит отдельное согласование и проверку.
-
-```sql
-SELECT ai.publish_skill(
-    ai.accept_knowledge_proposals(:'proposal_id'::uuid, ARRAY[1], true),
-    2);
-```
-
-Ожидаемый результат: строка `material-receipts@2`. Вызов отклоняется, если базовая версия Skill изменилась, если вы не владелец всех исходных материалов или если `p_disclose` не `true`.
-
-**S4/S5. Проверка существующего объекта** (LLM не требуется):
-
-```powershell
-python scripts/unified_verify.py --container my-pg --database knowledge_layer_demo --function 'draft_author.warehouse_receipts(integer,date,date)'
-python scripts/unified_verify.py --container my-pg --database knowledge_layer_demo --view 'draft_author.completed_by_type'
-```
+Полный пример требований приведён в установленной версии `material-receipts@1` и в главе об отчёте по ГРС.
 
 **Использование в диалоге и генерации.** В `chat` и `llm` можно передать `p_skills => ARRAY['material-receipts@1']`. `prepare_*` использует привязку цели из `ai.skill_binding`. `draft_skill_from_artifacts` получает имя Skill и при дополнении существующего Skill — явный `p_base_version`.
 
@@ -794,7 +707,7 @@ python scripts/unified_verify.py --container my-pg --database knowledge_layer_de
 
 ```sql
 BEGIN READ ONLY;
-SELECT plan, advice, documentation_sources, requires_independent_verification
+SELECT plan, advice, documentation_sources, knowledge_sources
 FROM ai.optimize_query_with_context(
     'SELECT draft_author.warehouse_receipts(1, DATE ''2026-03-01'', DATE ''2026-04-01'')',
     'Оцени план и предложи изменение с сохранением меры, фильтров и границ',
@@ -805,10 +718,10 @@ COMMIT;
 SELECT draft_id, ddl FROM ai.prepare_func('draft_author.warehouse_receipts',
     'Сохрани сумму официальных поступлений по складу и интервал [начало, конец). Перенеси отбор в CTE eligible.',
     true);
--- затем независимая проверка draft_id и apply_draft
+-- Повторите проверку и транзакцию из раздела 7.2.
 ```
 
-Оптимизатор ничего не меняет в базе: он возвращает оценочный план и советы. Признак `requires_independent_verification = true` означает, что применять изменение можно только управляемым путём из 7.2.
+Рекомендации не изменяют функцию. Перед заменой сравните результаты и планы.
 
 ### 7.7 Извлечение данных из документов (Structured Query)
 
@@ -824,7 +737,7 @@ SELECT draft_id, ddl FROM ai.prepare_func('draft_author.warehouse_receipts',
 | `Access denied to authenticated model profile` | роль должна иметь нужные права на SQL API и быть разрешена для конкретного профиля |
 | `Authenticated model request failed` | доступность сети с сервера PostgreSQL и доверие к сертификату HTTPS |
 | `finish_reason: length` | лимит генерации в профиле и формат запроса. Для моделей с thinking учитывайте токены рассуждения, если провайдер включает их в лимит |
-| `verification_required` | выполните независимую проверку для текущего ID черновика и проверьте результат через `ai.check_draft_text` |
+| `invalidated` | Изучите `detail`, уточните изменения требований или схемы и подготовьте новый черновик |
 | Transport connection failed (08006) | endpoint модели недоступен **с сервера PostgreSQL** (сеть/адрес). Проверьте `ai_fdw.diagnostics('<сервер>')`; это сетевое ограничение, не дефект кода. Скрытого переключения на прежний маршрут нет |
 | Нет USAGE / разрешённого mapping | роль должна иметь `USAGE ON FOREIGN SERVER` и USER MAPPING (или явный `allow_public_mapping=true` сервера). Проверьте эффективную роль после `SET ROLE` |
 | Схема результата не совпадает | для `ai.llm_query` модель вернула схему, отличную от требуемой (`schema jsonb`), или column definition list несовместим. Согласуйте `schema` и `AS t(...)` |
@@ -851,24 +764,6 @@ SELECT draft_id, ddl FROM ai.prepare_func('draft_author.warehouse_receipts',
 | `No catalog snapshot for schema <имя>` | выполните `ai.init_catalog('<схема>')` |
 | `Conversation has no user messages` | `draft_skill` требует хотя бы один ход пользователя без пользовательских материалов |
 
-## 9. Скрипты разработчика
+## 9. Воспроизводимые проверки
 
-| Скрипт | Назначение |
-| --- | --- |
-| `scripts/build_extension.py` | собрать control и версионные SQL пакета `CREATE EXTENSION postgresql_openai` |
-| `scripts/build_ai_fdw.py` | собрать расширение транспорта `ai_fdw` (control, версионные SQL. Обязательный `ai_fdw.so` собирается отдельно через PGXS) |
-| `scripts/test_ai_fdw_transport.py` | детерминированные проверки транспорта и авторизации T01–T12 на mock-стенде |
-| `scripts/acceptance_structured_query.sql` | воспроизводимые проверки Q/J/F/R (Structured Query, журнал, внешние таблицы, типизированный интерфейс) на mock-стенде; запуск `psql -f` |
-| `scripts/unified_verify.py` | доверенный исполнитель: независимая проверка черновика (`--draft`), функции (`--function <сигнатура>`), представления (`--view`); параметры `--container` (обязателен), `--database` (по умолчанию `postgres`), `--user`, `--packages` (по умолчанию `examples/unified_skills/checks`); печатает JSON с результатом каждого свойства |
-| `scripts/import_postgres17_docs.py` | импорт разделов PDF-документа PostgreSQL 17 в `ai.postgres_doc_chunk`. Для этого отдельного инструмента нужен `pypdf` |
-| `scripts/embed_postgres_docs.py` | дозаполнение векторов документации через OpenAI-совместимый эндпоинт |
-| `scripts/serve_doc_embeddings.py` | CPU-эндпоинт эмбеддингов документации для демонстраций |
-| `scripts/mock_llm_endpoint.py` | локальная заглушка `/v1/models` и `/v1/chat/completions` по JSON-правилам для проверок без внешней модели |
-| `examples/knowledge_layer/load_directory.ps1` | пакетная загрузка каталога файлов (`-Batch`, `-Schema`, `-Include`, `-NoProcess`, `-AllowModel`, `-VisionProfile`) |
-| `benchmark/synthetic/run.py` | изолированный проверочный стенд (Docker, `--network none`), JSON-доказательства в stdout |
-
-## 10. Правила разработки в репозитории
-
-Рабочие правила исходного репозитория описаны в AGENTS.md (`AGENTS.md` в исходном репозитории). Публичный checkout включает исходники для сборки и [инструкцию по независимой проверке складских поступлений](../../examples/unified_skills/checks/README.ru.md). Для установки готового пакета достаточно файлов релиза и зависимостей PostgreSQL. [Инструкция установки](README.md)
-
-Контрактные ожидания берутся из утверждённых входов. Для изменений методологии используйте процесс поправок к протоколу (`benchmark/protocol_amendment_proposal.md` в исходном репозитории). Публикация Skill и применение SQL-черновика сохраняют независимость проверочного пакета от генерации.
+Выполните проверки из раздела 2 и [тесты Structured Query](compatibility.md). См. [инструкции для агента](../../AGENTS.md).

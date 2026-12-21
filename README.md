@@ -84,8 +84,6 @@ The design separates interpretation from computation. Language models interpret 
 3. Follow the [invoice quick start](examples/structured_query/README.md) to set up a separate database, configure a local or hosted API and make a first SQL model call.
 4. Try the [monthly reporting walkthrough in Russian](docs/ru/grs_monthly_report.md).
 
-The warehouse example describes the historical 0.4.7 workflow.
-
 ## Known limitations
 
 - Extraction is model-dependent; valid types and source document IDs do not guarantee accurate or complete extraction, or exact grounding in a source excerpt.
@@ -93,7 +91,7 @@ The warehouse example describes the historical 0.4.7 workflow.
 - Structured Query requires a read-write transaction. Since 0.4.6 it returns SQLSTATE `25006` for read-only extraction before contacting the model. Plain EXPLAIN and eligible read-only operations remain available.
 - External requests cannot be rolled back. The transactional journal is not an independent audit of every external call.
 - The typed function requires both a JSON schema and a matching SQL column definition list. A mismatch between them can be detected after a model call.
-- Independent receipts are no longer required to apply drafts. Warehouse and verifier instructions apply to 0.4.7 only.
+- Review generated SQL and test it against expected data before committing.
 
 See [security model](docs/security_model.md), [read-only transactions](docs/read_only.md) and [release notes](docs/release_notes.md).
 
@@ -138,13 +136,16 @@ Use the absolute path to the password file. On first startup with an empty volum
 
 ## More information
 
+- [Agent instructions](AGENTS.md) · [Moving from older versions](docs/migration_guide.md)
+
 - [Developer guide](docs/developer_guide.md)
 - [Case study: warehouse receipts](docs/developer_guide_case_study.md)
 - [Structured Query](docs/structured_query.md)
 - [Security model](docs/security_model.md)
 - [Read-only transactions](docs/read_only.md)
-- [Reasoning by model profile in 0.4.7](docs/reasoning.md)
+- [Reasoning by model profile](docs/reasoning.md)
 - [Release notes](docs/release_notes.md)
+- Use the current **main** checkout for the corrected warehouse scripts. The original source tag contains the old demo.
 - To try the demo in a separate database, run [install_demo.sql](examples/release/install_demo.sql) and [check_demo.sql](examples/release/check_demo.sql). Use [configure_demo_model.sql](examples/release/configure_demo_model.sql) to configure the model endpoint.
 
 ## Community

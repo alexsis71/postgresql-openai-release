@@ -1,5 +1,7 @@
 # Structured Query
 
+[Русский](ru/structured_query.md)
+
 The shared engine extracts structured data from documents through an LLM. It powers `ai.llm_query_cursor`, `ai.llm_query`, and semantic foreign tables.
 
 ## Documents
@@ -27,3 +29,5 @@ The model interprets the task using applicable Skills and knowledge. Validation 
 `ai.llm_query_run` records timing, effective role, instruction, document IDs, snapshot hash, server, profile, model, model metadata, actual Skill and version, prompt and response hashes, result schema, row count, generated SQL, validation, finish reason, status, and `usage_id`. The journal excludes credentials, source contents, and the full prompt and response. Row-level security limits access by `effective_role`. The `usage_id` links the record to `ai.llm_usage`.
 
 Only the trusted Structured Query path writes journal events (IR08). The snapshot hash reflects the input actually sent, and the Skill version reflects the resolved `name@version` reference (IR12). `COMMIT` preserves the journal. `ROLLBACK` rolls it back while an external API request remains completed. In a read-only transaction Structured Query returns SQLSTATE `25006` before contacting the model. Plain EXPLAIN still works. [Read-only transactions](read_only.md)
+
+See the [invoice demo](../examples/structured_query/README.md) for profile setup, typed rows and expected totals.

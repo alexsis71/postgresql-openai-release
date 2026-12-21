@@ -1,6 +1,6 @@
-> **0.4.9:** [Current instructions](../README.md). The following material documents the workflow through 0.4.7.
-
 # Security model
+
+[Русский](ru/security_model.md)
 
 ## Transport and outbound requests
 
@@ -32,3 +32,7 @@
 - The declared `SERVER` determines where a semantic foreign table sends the extraction request (IR03). The engine is fixed (IR07).
 - A view over a foreign table does not grant the caller privileges on the foreign server. The caller still needs server access.
 - Structured Query delegation (IR04) requires `EXECUTE` on the public interfaces and their required helper functions, document `SELECT` privileges subject to row visibility, server `USAGE`, and a user mapping.
+
+## Skills and drafts
+
+Separate authority to publish a Skill, change its binding, and create objects in the target schema. Restrict write access to bindings and draft tables. The demo grants are for a disposable database. Review SQL and test the result inside a transaction before commit. Model review provides no independent guarantee of business correctness.

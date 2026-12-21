@@ -62,7 +62,7 @@
 
 **Для упражнения требуется postgresql_openai 0.4.9.** [Файлы выпуска](https://github.com/alexsis71/postgresql-openai-release/releases/tag/v0.4.9) включают установочные SQL-файлы, комплект сборки Docker и контрольные суммы. Выпуск предназначен только для чистой установки в новой базе. Скрипты обновления с прежних версий не входят в поставку.
 
-Для упражнения рекомендуем PostgreSQL 17.12 на Linux. На этой версии проверены команды главы с `http` 1.7 и `ai_fdw` 0.2.0. В [таблице совместимости 0.4.7](https://github.com/alexsis71/postgresql-openai-release/blob/v0.4.7/docs/compatibility.md) указаны также PostgreSQL 18.7 и 19.0 на Debian 13 x86-64. Эти результаты относятся к предыдущей поставке. Для 0.4.9 здесь не подтверждены другие версии сервера и собственные сборки под Windows или macOS.
+Для упражнения рекомендуем PostgreSQL 17.12 на Linux. На этой версии проверены команды главы с `http` 1.7 и `ai_fdw` 0.2.0. Для PostgreSQL 17, 18 и 19 проверены сборка и работа Structured Query в Docker на Linux. [Матрица совместимости](compatibility.md) описывает эти проверки. Они не охватывают все шаги главы на каждой платформе.
 
 ### Установка файлов на сервер
 
@@ -129,6 +129,8 @@ CREATE EXTENSION postgresql_openai CASCADE;
 SELECT extname, extversion FROM pg_extension
 WHERE extname IN ('postgresql_openai','ai_fdw','http') ORDER BY 1;
 ```
+
+При создании `ai_fdw` PostgreSQL выводит `WARNING: changing the foreign-data wrapper handler can change behavior of existing foreign tables`. Это ожидаемо: установочный файл создаёт обёртку без обработчика, а затем назначает обработчик командой `ALTER FOREIGN DATA WRAPPER`. В новой базе внешних таблиц ещё нет, поэтому предупреждение безвредно.
 
 В psql выполните команду `\dx`. В списке должны присутствовать `http` 1.7, `ai_fdw` 0.2.0 и `postgresql_openai` 0.4.9.
 
@@ -1628,7 +1630,7 @@ SELECT * FROM ai.apply_draft(:'draft_id');
         1 | applied | grs_reporting.monthly_report(p_month date, p_gro text) | …
 ```
 
-Если статус не `applied` (например, `verification_required` или ошибка) —
+Если статус не `applied` (например, `invalidated` или `already_applied`) —
 не переходите к контрольным вызовам; изучите `detail` и завершите транзакцию
 `ROLLBACK`.
 
@@ -2454,7 +2456,7 @@ WHERE a.name='grs-report-rules.md';
 | HTTP 401 или 404 | Проверьте разрешение на использование ключа, адрес и путь `/v1/chat/completions`. |
 | HTTP 409 | Прочитайте сообщение сервиса. В учебной конфигурации такой ответ возникал при несовпадении активной и запрошенной моделей. |
 | `finish_reason = length` | Проверьте лимит ответа. Если достигнут максимум 16 000, сократите лишний контекст. |
-| `Timeout was reached` | Проверьте доступность сервиса с сервера PostgreSQL, его загрузку и параметры FOREIGN SERVER. Повторите вызов после устранения причины. |
+| `Timeout was reached` | Проверьте доступность сервиса с сервера PostgreSQL, его загрузку и параметры FOREIGN SERVER. Первый запрос после смены активной модели может выполняться заметно дольше из-за прогрева; повторите вызов после устранения причины. |
 | `draft_id` пуст | При `conflict` сопоставьте запрос с указанными решениями. При `needs_clarification` уточните показатели и уровень детализации. При `extraction_error` проверьте ссылки и структуру ответа. |
 | При публикации отклонён `verification` | В 0.4.9 этот ключ не поддерживается. Проверьте условия публикации, прежде чем удалить его. |
 | `explain_generation` не вернула строк | Укажите полную сигнатуру функции с типами аргументов. |

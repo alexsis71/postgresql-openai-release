@@ -2,7 +2,7 @@
 
 [По-русски](README.ru.md)
 
-Install postgresql_openai 0.4.6 and ai_fdw 0.2.0 using the [release instructions](../../README.md#installation). Use a disposable database, an administrator with permission to install extensions and configure transport, and an OpenAI-compatible endpoint reachable **from PostgreSQL**. Supply the actual model ID and a base URL ending in `/v1`. When PostgreSQL runs in Docker, the endpoint must be reachable inside the container.
+Install postgresql_openai 0.4.9 and ai_fdw 0.2.0 using the [release instructions](../../README.md#installation). Use a disposable database, an administrator with permission to install extensions and configure transport, and an OpenAI-compatible endpoint reachable **from PostgreSQL**. Supply the actual model ID and a base URL ending in `/v1`. When PostgreSQL runs in Docker, the endpoint must be reachable inside the container.
 
 ```sh
 createdb structured_query_demo
