@@ -8,7 +8,7 @@
 
 `postgresql_openai` and `ai_fdw` integrate language models into PostgreSQL development and data processing through native SQL interfaces. Connect local or external OpenAI-compatible APIs, reuse domain knowledge, generate and review SQL, and extract typed rows from documents.
 
-Current release: **postgresql_openai 0.4.9 / ai_fdw 0.2.0**. See [PostgreSQL compatibility](docs/compatibility.md) for tested source builds and published packages.
+Current release: **postgresql_openai 0.4.9 / ai_fdw 0.2.0**. **Fresh installation only.** Use a new database. This release does not ship upgrade scripts for earlier versions. See [PostgreSQL compatibility](docs/compatibility.md) for tested source builds and published packages.
 
 ## From documents to SQL
 
@@ -132,11 +132,9 @@ docker run -d --name postgresql-openai \
 docker exec postgresql-openai psql -U postgres -d ai_demo -c '\dx'
 ```
 
-Use the absolute path to the password file. On first startup with an empty volume, the image creates ai_fdw 0.2.0 and postgresql_openai 0.4.9 in `POSTGRES_DB`. For an existing volume, apply the SQL upgrade steps below. [Official PostgreSQL image initialization](https://github.com/docker-library/docs/blob/master/postgres/README.md#initialization-scripts)
+Use the absolute path to the password file. On first startup with an empty volume, the image creates ai_fdw 0.2.0 and postgresql_openai 0.4.9 in `POSTGRES_DB`. Use a new volume. [Official PostgreSQL image initialization](https://github.com/docker-library/docs/blob/master/postgres/README.md#initialization-scripts)
 
-## Upgrading to 0.4.9
-
-Verify a backup and install the files from extension/. From 0.4.7 run `psql -X -v ON_ERROR_STOP=1 -d DB -f scripts/migrate_047.sql` as the extension owner with administrative rights during maintenance. This locks tables, keeps a restricted us047_archive and upgrades the extension. Reprepare affected drafts. Do not use plain ALTER from 0.4.7. From 0.4.8 use `ALTER EXTENSION postgresql_openai UPDATE TO '0.4.9';`. Upgrade older versions to 0.4.7 first.
+**Fresh installation only.** Use a new database. This release does not ship upgrade scripts for earlier versions.
 
 ## More information
 

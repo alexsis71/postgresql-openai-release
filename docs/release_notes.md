@@ -1,10 +1,12 @@
 # 0.4.9 — formal requirements from conversation
 
+**Fresh installation only.** Use a new database. This release does not ship upgrade scripts for earlier versions.
+
 - Review sourced decisions from ai.draft_skill and use ai.formalize_skill to build a formal Skill from explicit selections. Publish and bind separately.
 - Preflight inherits confirmed values without treating paraphrases as changes.
 - ai.describe_contract describes functions and views.
 - Breaking change since 0.4.7: ai.skill_verification and mandatory independent receipts have been removed. Adapt callers using verification. Test output against trusted data before committing.
-- [Installation and migration](../README.md) · [Russian walkthrough](ru/grs_monthly_report.md)
+- [Fresh installation](../README.md) · [Russian walkthrough](ru/grs_monthly_report.md)
 
 > **0.4.9:** [Current instructions](../README.md). The following material documents the workflow through 0.4.7.
 
