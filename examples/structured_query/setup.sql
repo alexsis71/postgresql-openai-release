@@ -9,7 +9,6 @@ BEGIN
         OR EXISTS (SELECT FROM ai.model_profile WHERE profile = 'invoice_demo')
         OR EXISTS (SELECT FROM pg_foreign_server WHERE srvname = 'invoice_demo_api')
         OR EXISTS (SELECT FROM ai_fdw.secret WHERE name = 'invoice_demo_key')
-        OR EXISTS (SELECT FROM ai.skill WHERE name IN ('invoice-items', 'invoice-header') AND version = 1)
         OR EXISTS (SELECT FROM ai.structured_document WHERE id IN (101, 102, 201, 202)
                    OR source IN ('invoice_demo_en', 'invoice_demo_ru'))
     THEN

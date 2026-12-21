@@ -55,4 +55,4 @@ The expected English totals come from the printed invoice lines.
 
 Expected headers are `001 / 2026-12-01` and `002 / 2026-12-03`. Compare the extracted rows and aggregates with these independent values. The checks on types and document IDs do not establish completeness, factual accuracy or exact grounding. Results can vary by model even with the same API. The engine needs a READ WRITE transaction. `ROLLBACK` discards journal rows while completed HTTP requests remain externally visible.
 
-Run [cleanup.sql](cleanup.sql) as the setup role to remove the demo configuration and data while preserving the database, extensions and transactional journal. Setup can then be run again. For a dedicated disposable database, dropping it also removes the journal.
+Run [cleanup.sql](cleanup.sql) as the setup role to remove the demo configuration and data while preserving the database, extensions and transactional journal. Repeating setup reuses the two immutable published Skills only if their definitions match. For a dedicated disposable database, dropping it also removes the journal.
